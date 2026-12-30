@@ -124,15 +124,11 @@ private val sharedProbeClient: OkHttpClient by lazy {
         .build()
 }
 
-/** Benchmarks top direct HTTP sources using a single shared OkHttpClient; leaves P2P & overflow neutral. */
+/** Benchmarks top direct HTTP sources using a single shared OkHttpClient; leaves overflow neutral. */
 private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<StreamSource> = coroutineScope {
     val probeIndices = sources.mapIndexedNotNull { idx, source ->
         val clean = source.url.trim()
-        val isP2P = source.isP2P ||
-            clean.startsWith("inbuilt-torrent://", true) ||
-            clean.startsWith("magnet:", true) ||
-            clean.contains("/api/torrent/stream", true)
-        if (!isP2P && (clean.startsWith("https://", true) || clean.startsWith("http://", true))) idx else null
+        if (!isP2pSource(source) && (clean.startsWith("https://", true) || clean.startsWith("http://", true))) idx else null
     }.take(8).toSet()
 
     val gate = Semaphore(3)
@@ -272,7 +268,6 @@ private fun websiteQualityRank(value: String): Int {
     return when { q.contains("4K") || q.contains("2160") -> 4; q.contains("1080") || q.contains("FHD") -> 3; q.contains("720") -> 2; q.contains("480") || q.contains("360") -> 1; else -> 2 }
 }
 private fun websiteSourceType(source: StreamSource): String {
-    if (source.isP2P || source.url.startsWith("inbuilt-torrent://", true) || source.url.contains("/api/torrent/stream", true)) return "P2P"
     if (source.id.startsWith("yt-", true) || source.url.startsWith("stremio-lazy://yt|", true) || source.providerName.contains("(YouTube)", true)) return "YouTube"
     if (source.id.startsWith("cs-", true)) return "CloudStream"
     if (source.id.startsWith("nuvio-", true)) return "Nuvio"
@@ -320,16 +315,38 @@ private fun isDirectMp4Source(source: StreamSource): Boolean {
         lowUrl.contains("workers.dev") ||
         (source.isDirectPlayable && fmt.isBlank())
 }
-private fun isPriorityDirectSource(source: StreamSource): Boolean {
-    val p2p = isP2pSource(source)
-    if (p2p) return false
+private fun isFastDirectShowcaseSource(source: StreamSource): Boolean {
+    if (isP2pSource(source) || !source.isDirectPlayable) return false
     val hay = "${source.providerName} ${source.id} ${source.label} ${source.note.orEmpty()} ${source.url}".lowercase()
-    if (hay.contains("stravo") || hay.contains("hyper.stravo") || source.id.contains("hyper", true)) return false
+    if (hay.contains("stravo") || hay.contains("hyper.stravo") || source.id.contains("hyper", true) || hay.contains("hakunaymatata")) return false
+    if (source.format.equals("youtube", true) || source.id.startsWith("yt-", true)) return false
     return isPlavioHdSource(source) ||
         hay.contains("cncverse") ||
-        hay.contains("desiflix") ||
+        hay.contains("cinezo") ||
+        hay.contains("netmirror") ||
+        hay.contains("net mirror") ||
+        hay.contains("net77") ||
+        hay.contains("net11") ||
+        hay.contains("7clouds") ||
+        hay.contains("7cloud") ||
+        hay.contains("7 clouds") ||
+        hay.contains("sevenclouds") ||
+        hay.contains("4khdhub") ||
         hay.contains("hdhub") ||
-        hay.contains("raghav") ||
+        hay.contains("movies4u") ||
+        hay.contains("moviesdrive") ||
+        hay.contains("uhdmovies") ||
+        hay.contains("vegamovies") ||
+        hay.contains("desiflix") ||
+        hay.contains("castle") ||
+        hay.contains("raghav")
+}
+
+private fun isPriorityDirectSource(source: StreamSource): Boolean {
+    if (isP2pSource(source)) return false
+    val hay = "${source.providerName} ${source.id} ${source.label} ${source.note.orEmpty()} ${source.url}".lowercase()
+    if (hay.contains("stravo") || hay.contains("hyper.stravo") || source.id.contains("hyper", true)) return false
+    return isFastDirectShowcaseSource(source) ||
         hay.contains("hianime") ||
         hay.contains("showbox") ||
         source.id.startsWith("cs-") ||
@@ -343,21 +360,21 @@ private fun scoreServerChoice(
     preferredLanguage: String,
     preferredQuality: String
 ): Int {
-    val p2p = source.isP2P || source.url.startsWith("inbuilt-torrent://", true) || source.url.contains("/api/torrent/stream", true)
     val remux = source.url.contains("remux=1", true)
     val hls = source.format.equals("hls", true) || source.url.contains(".m3u8", true)
     val directMp4 = isDirectMp4Source(source)
+    val isShowcase = isFastDirectShowcaseSource(source)
     val isPriority = isPriorityDirectSource(source)
     var score = 0
-    if (isPlavioHdSource(source)) score += if (remux) 120 else 220
+    if (isShowcase) score += if (remux) 320 else 750
+    if (isPlavioHdSource(source)) score += if (remux) 120 else 280
     if (isPriority) score += 420
     if (source.isVerified) score += 500
-    if (source.isDirectPlayable && !p2p) score += 480
+    if (source.isDirectPlayable) score += 480
     if (directMp4) score += 440
-    else if (hls && !p2p) score += 260
+    else if (hls) score += 260
     if (remux) score -= 240
     if (!source.isDirectPlayable) score -= 350
-    if (p2p) score -= 950 // Strictly keep P2P behind every direct stream
     if (preferredLanguage != "All") {
         score += if (websiteLanguageTags("${source.audioLanguage} ${source.label} ${source.url}").contains(preferredLanguage)) 620 else -240
     }
@@ -376,7 +393,6 @@ private fun scoreServerChoice(
     if (prefQ.isNotBlank() && prefQ != "auto") {
         score += websiteQualityRank(source.quality) * 20
     }
-    if ((source.seeders ?: 0) > 0) score += minOf(90, kotlin.math.round((source.seeders ?: 0) / 6.0).toInt())
     return score
 }
 
@@ -384,30 +400,24 @@ private fun isP2pSource(source: StreamSource): Boolean =
     source.isP2P ||
         source.url.startsWith("inbuilt-torrent://", ignoreCase = true) ||
         source.url.startsWith("magnet:", ignoreCase = true) ||
-        source.url.contains("/api/torrent/stream", ignoreCase = true)
+        source.url.contains("/api/torrent/stream", ignoreCase = true) ||
+        source.url.substringBefore('?').endsWith(".torrent", ignoreCase = true)
 
 private fun autoplayTier(source: StreamSource): Int {
-    val p2p = isP2pSource(source)
+    if (isP2pSource(source)) return 7
     if (source.url.startsWith("stremio-lazy://yt|", true) || source.format.equals("youtube", true)) return 6 // YouTube strictly last
-    if (p2p) {
-        val seeds = (source.seeders ?: 0).coerceAtLeast(0)
-        // Fastest-link-wins mode: well-seeded P2P torrents compete directly behind instant Tier 0/1 HTTP/HLS links
-        return when {
-            seeds >= 20 -> 1
-            seeds >= 8 -> 2
-            else -> 4
-        }
-    }
     val hay = "${source.providerName} ${source.id} ${source.url}".lowercase()
     val isStravoOrMoviebox = hay.contains("stravo") || hay.contains("hyper") || hay.contains("hakunaymatata")
+    val isShowcase = isFastDirectShowcaseSource(source)
     val directMp4 = isDirectMp4Source(source)
     val isFastDirect = isPriorityDirectSource(source)
     val isRemux = source.url.contains("remux=1", ignoreCase = true)
     return when {
         isStravoOrMoviebox -> 4 // Demoted out of first-tier to late fallback behind all real direct providers
-        (directMp4 || isFastDirect) && !isRemux -> 0 // Fastest direct MP4 or HLS CDN
-        source.isDirectPlayable && !isRemux -> 1 // Other direct HTTP playable stream
-        !isRemux -> 2
+        isShowcase && !isRemux -> 0 // PALVIO, cncverse, cinezo, net mirror, 7 clouds, 4khdhub always at the very top
+        (directMp4 || isFastDirect) && !isRemux -> 1 // Fastest direct MP4 or HLS CDN
+        source.isDirectPlayable && !isRemux -> 2 // Other direct HTTP playable stream
+        !isRemux -> 3
         else -> 4 // Proxy remux fallback
     }
 }
@@ -418,7 +428,7 @@ private fun sortSourcesLikeWebsite(
     language: String,
     preferredQuality: String = "Auto"
 ): List<StreamSource> =
-    list.sortedWith(
+    list.filterNot(::isP2pSource).sortedWith(
         compareBy<StreamSource> { autoplayTier(it) }
             .thenBy {
                 when (it.isReachable) {
@@ -427,7 +437,8 @@ private fun sortSourcesLikeWebsite(
                     false -> 2
                 }
             }
-            .thenBy { it.responseMs ?: it.pingMs ?: Long.MAX_VALUE } // Lowest exact measured latency wins regardless of resolution!
+            .thenBy { if (isFastDirectShowcaseSource(it)) 0 else 1 }
+            .thenBy { it.responseMs ?: it.pingMs ?: Long.MAX_VALUE } // Lowest exact measured latency wins
             .thenBy { sizeStartupPenalty(it, preferredQuality) }
             .thenByDescending { scoreServerChoice(it, title, language, preferredQuality) }
             .thenBy { it.connectMs ?: Long.MAX_VALUE }
@@ -545,9 +556,7 @@ fun cacheSelectedAutoplaySelection(
 
 private fun prewarmSelectionStreams(selection: AutoplayStreamSelection) {
     val primary = selection.selected
-    if (isP2pSource(primary)) {
-        StreamingPlaybackCacheManager.prewarmTorrentAsync(primary.url)
-    } else if (primary.url.startsWith("http", true)) {
+    if (!isP2pSource(primary) && primary.url.startsWith("http", true)) {
         StreamAcceleratorEngine.prewarmLinkAsync(
             rawUrl = primary.url,
             headers = primary.headers,
@@ -598,10 +607,9 @@ fun triggerAutoplayPrefetch(
 }
 
 /**
- * Resolves fastest autoplay candidate cleanly with strict priority and in-flight/cache reuse:
- * 1) PALVIO HD / Direct MP4 (starts immediately as soon as direct arrives)
+ * Resolves fastest direct stream cleanly with strict priority and in-flight/cache reuse:
+ * 1) PALVIO HD, cncverse, cinezo, net mirror, 7 clouds & Direct MP4
  * 2) Other direct providers (fast multi-threaded probe)
- * 3) P2P torrent fallback (after direct providers fail/finish)
  */
 suspend fun resolveBestAutoplayStream(
     repository: AvoRepository,
@@ -892,69 +900,6 @@ private suspend fun resolveBestAutoplayStreamUncached(
                     }
                     probeJobs.add(pJob)
                 }
-
-                // Fastest-link-wins: race top high-seed P2P torrent ONLY if no direct HTTP link arrived within 450ms,
-                // avoiding libtorrent4j CPU/DHT/bandwidth contention & native crashes while fast direct movies start.
-                val unprobedFastP2p = next.sources
-                    .filter { isP2pSource(it) && (it.seeders ?: 0) >= 20 && it.url.startsWith("inbuilt-torrent://", true) }
-                    .sortedByDescending { it.seeders ?: 0 }
-                    .take(1)
-                    .filter { src ->
-                        val key = src.url.trim()
-                        !probeCache.containsKey(key) && probeInFlight.add(key)
-                    }
-                if (unprobedFastP2p.isNotEmpty() && !winnerSignal.isCompleted) {
-                    val p2pRaceJob = launch(Dispatchers.IO) {
-                        val directArrivedEarly = withTimeoutOrNull(450L) {
-                            firstDirectArrived.await()
-                            true
-                        } == true
-                        if (directArrivedEarly || winnerSignal.isCompleted) {
-                            unprobedFastP2p.forEach { probeInFlight.remove(it.url.trim()) }
-                            return@launch
-                        }
-                        val torrentEngine = runCatching {
-                            val appCtx = com.ariful.euthopiar.AvoApplication.appContextOrNull()
-                            if (appCtx != null) AvoRepository.torrentEngine(appCtx) else null
-                        }.getOrNull() ?: run {
-                            unprobedFastP2p.forEach { probeInFlight.remove(it.url.trim()) }
-                            return@launch
-                        }
-                        val src = unprobedFastP2p.first()
-                        try {
-                            val parsed = torrentEngine.parseInbuiltTorrentUrl(src.url) ?: return@launch
-                            val t0 = System.nanoTime()
-                            torrentEngine.startPrepare(
-                                rawInfoHash = parsed.first,
-                                extraTrackers = parsed.third.third,
-                                fileIdxParam = parsed.second,
-                                season = parsed.third.first,
-                                episode = parsed.third.second,
-                                prebufferMb = 2
-                            )
-                            val deadline = System.currentTimeMillis() + 4_200L
-                            while (!winnerSignal.isCompleted && System.currentTimeMillis() < deadline) {
-                                val st = torrentEngine.getStatus(parsed.first, parsed.second, parsed.third.first, parsed.third.second)
-                                if (st.readyToPlay || (st.ready && st.headReady && st.tailReady && st.prebufferedBytes >= st.minReadyBytes)) {
-                                    val elapsed = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
-                                    // Tiny tie-breaker so an instant direct hit arriving together still wins cleanly
-                                    kotlinx.coroutines.delay(80L)
-                                    val won = src.copy(isReachable = true, responseMs = elapsed, pingMs = elapsed)
-                                    probeCache[src.url.trim()] = won
-                                    winnerSignal.complete(won)
-                                    break
-                                }
-                                kotlinx.coroutines.delay(120L)
-                            }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Throwable) {
-                        } finally {
-                            probeInFlight.remove(src.url.trim())
-                        }
-                    }
-                    probeJobs.add(p2pRaceJob)
-                }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -1041,7 +986,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
         }
     }
 
-    val nonP2pFallbackPool = latest.sources
+    val directFallbackPool = latest.sources
         .filter {
             !isBlockedTubeSource(it) &&
                 AvoRepository.isAllowedStreamLanguage(it, isAnimeTarget, target.item.originalLanguage) &&
@@ -1050,19 +995,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
         }
         .distinctBy { it.url.trim().lowercase() }
 
-    val p2pFallbackPool = latest.sources
-        .filter {
-            !isBlockedTubeSource(it) &&
-                AvoRepository.isAllowedStreamLanguage(it, isAnimeTarget, target.item.originalLanguage) &&
-                isP2pSource(it)
-        }
-        .distinctBy { it.url.trim().lowercase() }
-
-    val candidatePool = when {
-        realDirectAll.isNotEmpty() -> realDirectAll
-        nonP2pFallbackPool.isNotEmpty() -> nonP2pFallbackPool
-        else -> p2pFallbackPool
-    }
+    val candidatePool = realDirectAll.ifEmpty { directFallbackPool }
     if (candidatePool.isEmpty()) return@coroutineScope null
 
     val ordered = rankAutoplaySources(candidatePool, preferHindi = false, preferredQuality = preferredQuality)
@@ -1116,22 +1049,66 @@ fun ServerPickerSheet(
             target.item.originalLanguage,
             target.item.title
         )
+        val probedByUrl = ConcurrentHashMap<String, StreamSource>()
+        val probedOrInFlight = ConcurrentHashMap.newKeySet<String>()
         var prewarmedTop = false
+
+        fun mergeAndSort(rawList: List<StreamSource>): List<StreamSource> {
+            val merged = rawList.filterNot(::isP2pSource).map { src ->
+                probedByUrl[src.url.trim()] ?: src
+            }
+            return sortSourcesLikeWebsite(merged, target.item.title, selectedLanguage, preferredQuality)
+        }
+
         try {
-            repository.resolveStreamsProgressive(target, forceRefresh = forceRefresh).collect { batch ->
-                val filteredBatch = batch.sources.filter {
-                    AvoRepository.isAllowedStreamLanguage(it, isAnimeSheetTarget, target.item.originalLanguage)
-                }
-                if (filteredBatch.isNotEmpty() || batch.subtitles.isNotEmpty()) {
-                    val sorted = sortSourcesLikeWebsite(filteredBatch, target.item.title, selectedLanguage, preferredQuality)
-                    sources = sorted
-                    subtitles = batch.subtitles
-                    isFastLoading = false
-                    if (!prewarmedTop && sorted.isNotEmpty()) {
-                        prewarmedTop = true
-                        sorted.filter { !it.isP2P && !it.url.startsWith("inbuilt-torrent://", true) && !it.url.contains("/api/torrent/stream", true) }
-                            .take(1)
-                            .forEach { StreamingPlaybackCacheManager.prebufferHeadAsync(it.url, it.headers) }
+            coroutineScope {
+                repository.resolveStreamsProgressive(target, forceRefresh = forceRefresh).collect { batch ->
+                    val filteredBatch = batch.sources.filter {
+                        !isP2pSource(it) &&
+                            AvoRepository.isAllowedStreamLanguage(it, isAnimeSheetTarget, target.item.originalLanguage)
+                    }
+                    if (filteredBatch.isNotEmpty() || batch.subtitles.isNotEmpty()) {
+                        val sorted = mergeAndSort(filteredBatch)
+                        sources = sorted
+                        subtitles = batch.subtitles
+                        isFastLoading = false
+                        if (!prewarmedTop && sorted.isNotEmpty()) {
+                            prewarmedTop = true
+                            sorted.firstOrNull { it.url.startsWith("http", true) }?.let {
+                                StreamingPlaybackCacheManager.prebufferHeadAsync(it.url, it.headers)
+                            }
+                        }
+                        // Benchmark top fast direct HTTP sources immediately as batches stream in
+                        val toProbeNow = sorted.filter {
+                            it.url.startsWith("http", true) &&
+                                !it.url.startsWith("stremio-lazy://", true) &&
+                                it.isReachable == null &&
+                                probedOrInFlight.add(it.url.trim())
+                        }.take(6)
+                        if (toProbeNow.isNotEmpty()) {
+                            isBenchmarking = true
+                            launch(Dispatchers.IO) {
+                                try {
+                                    val probed = benchmarkServerSources(toProbeNow)
+                                    probed.forEach { p ->
+                                        probedByUrl[p.url.trim()] = p
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        if (sources.isNotEmpty()) {
+                                            val updated = mergeAndSort(sources)
+                                            sources = updated
+                                            updated.firstOrNull { it.isReachable == true && it.url.startsWith("http", true) }?.let { top ->
+                                                StreamingPlaybackCacheManager.prebufferHeadAsync(top.url, top.headers)
+                                            }
+                                        }
+                                    }
+                                } finally {
+                                    withContext(Dispatchers.Main) {
+                                        isBenchmarking = false
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1139,14 +1116,19 @@ fun ServerPickerSheet(
         }
         isFastLoading = false
         isFullScanning = false
-        val needsBenchmark = sources.filter {
-            !it.isP2P && !it.url.startsWith("inbuilt-torrent://", true) && !it.url.contains("/api/torrent/stream", true) && it.url.startsWith("http", true)
-        }.take(6).any { it.isReachable == null }
-        if (sources.isNotEmpty() && needsBenchmark) {
+        val remainingUnprobed = sources.filter {
+            it.url.startsWith("http", true) &&
+                !it.url.startsWith("stremio-lazy://", true) &&
+                it.isReachable == null &&
+                probedOrInFlight.add(it.url.trim())
+        }.take(6)
+        if (remainingUnprobed.isNotEmpty()) {
             isBenchmarking = true
-            val probed = sortSourcesLikeWebsite(benchmarkServerSources(sources), target.item.title, selectedLanguage, preferredQuality)
-            sources = probed
-            probed.filter { it.isReachable == true && !it.isP2P }.take(1).forEach {
+            val probed = benchmarkServerSources(remainingUnprobed)
+            probed.forEach { p -> probedByUrl[p.url.trim()] = p }
+            val mergedFinal = mergeAndSort(sources)
+            sources = mergedFinal
+            mergedFinal.firstOrNull { it.isReachable == true && it.url.startsWith("http", true) }?.let {
                 StreamingPlaybackCacheManager.prebufferHeadAsync(it.url, it.headers)
             }
             isBenchmarking = false
@@ -1172,14 +1154,14 @@ fun ServerPickerSheet(
     }
     val deadOrBrokenCount = remember(sources) {
         sources.count { src ->
-            src.isReachable == false || (!isP2pSource(src) && StreamAcceleratorEngine.isHostPersistentlyUnhealthy(src.url))
+            src.isReachable == false || StreamAcceleratorEngine.isHostPersistentlyUnhealthy(src.url)
         }
     }
     val filteredSources = remember(sources, selectedLanguage, activeTypeFilter, activeQualityFilter, preferredQuality, hideDeadServers) {
         sources.filter { src ->
-            val isDeadOrUnhealthy = src.isReachable == false ||
-                (!isP2pSource(src) && StreamAcceleratorEngine.isHostPersistentlyUnhealthy(src.url))
-            val healthOk = !hideDeadServers || !isDeadOrUnhealthy || activeTypeFilter == "P2P"
+            if (isP2pSource(src)) return@filter false
+            val isDeadOrUnhealthy = src.isReachable == false || StreamAcceleratorEngine.isHostPersistentlyUnhealthy(src.url)
+            val healthOk = !hideDeadServers || !isDeadOrUnhealthy
             val langOk = when (selectedLanguage) {
                 "All" -> true
                 "Dual Audio" -> (src.audioLanguage.contains("dual", true) || src.audioLanguage.contains("/", true) || src.label.contains("dual", true)) &&
@@ -1190,7 +1172,7 @@ fun ServerPickerSheet(
             val type = websiteSourceType(src)
             val typeOk = when (activeTypeFilter) {
                 "All" -> true
-                "Verified" -> src.isVerified && src.isDirectPlayable && type != "P2P"
+                "Verified" -> src.isVerified && src.isDirectPlayable
                 else -> type == activeTypeFilter
             }
             val q = src.quality.uppercase()
@@ -1337,7 +1319,7 @@ fun ServerPickerSheet(
             }
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                items(listOf("All", "Direct", "Nuvio", "Stremio", "YouTube", "CloudStream", "P2P", "Verified")) { filter ->
+                items(listOf("All", "Direct", "Nuvio", "Stremio", "YouTube", "CloudStream", "Verified")) { filter ->
                     val active = activeTypeFilter == filter
                     Box(Modifier.clip(RoundedCornerShape(10.dp)).background(if (active) Color.White else AvoColors.TileDark)
                         .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(10.dp)).clickable { activeTypeFilter = filter }
@@ -1514,8 +1496,8 @@ private fun ServerSourceCard(
 ) {
     val accent = LocalAccentColor.current
     val tapMod = rememberSpringTapModifier(onClick = onClick, scaleDown = 0.975f)
-    val isP2P = source.isP2P || source.url.startsWith("inbuilt-torrent://", true) || source.url.contains("/api/torrent/stream", true)
     val providerDisplayName = if (isPlavioHdSource(source)) "PALVIO HD" else source.providerName
+    val isFastShowcase = isFastDirectShowcaseSource(source)
     val qColor = when {
         source.quality.contains("4K", true) || source.quality.contains("2160", true) -> Color(0xFFF59E0B)
         source.quality.contains("1080", true) -> AvoColors.Emerald
@@ -1530,7 +1512,7 @@ private fun ServerSourceCard(
             .background(AvoColors.TileDark)
             .border(
                 1.dp,
-                if (isP2P) Color(0x458B5CF6) else AvoColors.GlassBorder,
+                if (isFastShowcase) AvoColors.Emerald.copy(alpha = 0.42f) else AvoColors.GlassBorder,
                 RoundedCornerShape(15.dp)
             )
             .padding(12.dp),
@@ -1560,7 +1542,7 @@ private fun ServerSourceCard(
             Icon(
                 imageVector = Icons.Rounded.CloudDownload,
                 contentDescription = "Download for offline viewing",
-                tint = if (source.isP2P || source.format.equals("hls", true) || source.url.contains(".m3u8", true)) {
+                tint = if (source.format.equals("hls", true) || source.url.contains(".m3u8", true)) {
                     AvoColors.TextMuted
                 } else AvoColors.Emerald
             )
@@ -1577,10 +1559,10 @@ private fun ServerSourceCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
-                if (source.isVerified) {
+                if (source.isVerified || isFastShowcase) {
                     Icon(
                         imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = "Verified",
+                        contentDescription = "Fast Direct",
                         tint = AvoColors.Emerald,
                         modifier = Modifier.size(14.dp)
                     )
@@ -1591,24 +1573,24 @@ private fun ServerSourceCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                // Instant Direct vs P2P Torrent Pill
+                // Fast Direct Badge
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(5.dp))
-                        .background(if (isP2P) Color(0x288B5CF6) else Color(0x2210B981))
+                        .background(Color(0x2210B981))
                         .padding(horizontal = 5.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Icon(
-                        imageVector = if (isP2P) Icons.Rounded.CloudDownload else Icons.Rounded.Bolt,
+                        imageVector = Icons.Rounded.Bolt,
                         contentDescription = null,
-                        tint = if (isP2P) Color(0xFFC4B5FD) else AvoColors.Emerald,
+                        tint = AvoColors.Emerald,
                         modifier = Modifier.size(10.dp)
                     )
                     Text(
-                        text = if (isP2P) "P2P" else source.format.uppercase(),
-                        color = if (isP2P) Color(0xFFC4B5FD) else AvoColors.Emerald,
+                        text = if (isFastShowcase) "FAST" else source.format.uppercase().ifBlank { "DIRECT" },
+                        color = AvoColors.Emerald,
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Black
                     )
@@ -1630,9 +1612,6 @@ private fun ServerSourceCard(
                     }
                 }
 
-                if ((source.seeders ?: 0) > 0) {
-                    Text("${source.seeders} seeds", color = Color(0xFF86EFAC), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                }
                 if (!source.sizeLabel.isNullOrBlank()) {
                     Text(source.sizeLabel, color = AvoColors.TextMuted, fontSize = 10.sp)
                 }

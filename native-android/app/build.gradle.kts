@@ -67,8 +67,6 @@ android {
         jniLibs {
             useLegacyPackaging = true
             pickFirsts += listOf(
-                "**/libjlibtorrent*.so",
-                "**/libtorrent4j*.so",
                 "**/libquickjs*.so",
                 "**/libffmpeg*.so",
                 "**/libavcodec*.so",
@@ -133,12 +131,6 @@ dependencies {
     // Inbuilt on-device JavaScript scraper engine (replaces Node.js backend /api/nuvio/streams)
     implementation("io.github.dokar3:quickjs-kt-android:1.0.0-alpha13")
     implementation("org.jsoup:jsoup:1.18.3")
-
-    // Inbuilt on-device BitTorrent P2P streaming engine (replaces backend /api/torrent/*)
-    implementation("org.libtorrent4j:libtorrent4j:2.1.0-38")
-    implementation("org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-38")
-    implementation("org.libtorrent4j:libtorrent4j-android-arm:2.1.0-38")
-    implementation("org.libtorrent4j:libtorrent4j-android-x86_64:2.1.0-38")
 
     testImplementation("junit:junit:4.13.2")
 }

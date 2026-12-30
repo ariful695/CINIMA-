@@ -304,7 +304,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
     private val uiHandler = Handler(Looper.getMainLooper())
     private val prebufferExecutor = Executors.newFixedThreadPool(2) { r ->
-        Thread(r, "P2PPrebuffer").apply { isDaemon = true }
+        Thread(r, "StreamPrebuffer").apply { isDaemon = true }
     }
     private val streamProbeExecutor = Executors.newFixedThreadPool(10)
     private var prebufferCancelFlag: AtomicBoolean? = null
@@ -445,15 +445,6 @@ class NativePlayerActivity : AppCompatActivity() {
     private var uiOnlineSubSearching by mutableStateOf(false)
     private var uiOnlineSubSearchedOnce by mutableStateOf(false)
     private var uiOnlineSubLoadingId by mutableStateOf<String?>(null)
-
-    private var uiP2pVisible by mutableStateOf(false)
-    private var uiP2pProgress by mutableFloatStateOf(0.08f)
-    private var uiP2pStatus by mutableStateOf("Connecting to BitTorrent swarm & peers...")
-    private var uiP2pStats by mutableStateOf("Peers: 0 · Seeds: 0 · Speed: 0 KB/s")
-    private var uiP2pPeers by mutableIntStateOf(0)
-    private var uiP2pSeeders by mutableIntStateOf(0)
-    private var uiP2pSpeed by mutableStateOf("0 KB/s")
-    private var uiP2pBufferMb by mutableStateOf("0.0 / 4.0 MB")
 
     private var uiCurrentFallbackIdx by mutableIntStateOf(-1)
     private var uiActiveProvider by mutableStateOf("")
@@ -631,8 +622,8 @@ class NativePlayerActivity : AppCompatActivity() {
             if (!isLive && !active.isCurrentMediaItemSeekable && activeSeekPendingMs >= 4_000L && !activeUrl.contains("remux=1", true)) {
                 if (performServerRemuxSeek(preserved, allowSeekRescue = true)) return@Runnable
             }
-            // If this provider already played frames cleanly (or is the local inbuilt torrent server), reconnect in-place before switching
-            val isLocalTorrent = activeUrl.contains("127.0.0.1:", true)
+            // If this provider already played frames cleanly (or is the local proxy server), reconnect in-place before switching
+            val isLocalProxy = activeUrl.contains("127.0.0.1:", true)
             val hasBackup = currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)
             if (isLive && hasBackup) {
                 // Live TV: switch immediately to a healthy backup mirror on stall instead of hanging on a dead stream
@@ -647,7 +638,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 startPlaybackUrl(activeUrl)
                 return@Runnable
             }
-            if (!isLive && (hasPlayedCurrentServer || isLocalTorrent) && inPlaceReconnectCount < 2) {
+            if (!isLive && (hasPlayedCurrentServer || isLocalProxy) && inPlaceReconnectCount < 2) {
                 inPlaceReconnectCount++
                 if (activeUrl.contains("remux=1", true) && preserved >= 1_500L && performServerRemuxSeek(preserved)) {
                     return@Runnable
@@ -1239,7 +1230,6 @@ class NativePlayerActivity : AppCompatActivity() {
         if (isLive || isOfflinePlayback || isLocalOfflineUrl(streamUrl)) return
         val target = explicitTarget ?: buildCurrentDiscoveryTarget() ?: return
         liveMirrorDiscoveryJob?.cancel()
-        val allowP2p = prefs.isAllowP2pEnabled()
         val isAnimeDiscoveryTarget = AvoRepository.isLikelyAnimeTarget(
             target.item.genreIds,
             target.item.originalLanguage,
@@ -1251,7 +1241,8 @@ class NativePlayerActivity : AppCompatActivity() {
                     lazyLiveRepository.resolveStreamsProgressive(target).collect { batch ->
                         val candidates = batch.sources.filter { src ->
                             src.url.isNotBlank() &&
-                                (allowP2p || (!src.isP2P && !isP2pStreamUrl(src.url))) &&
+                                !src.isP2P &&
+                                !isP2pStreamUrl(src.url) &&
                                 AvoRepository.isAllowedStreamLanguage(src, isAnimeDiscoveryTarget, target.item.originalLanguage)
                         }
                         if (candidates.isEmpty() && batch.subtitles.isEmpty()) return@collect
@@ -2843,7 +2834,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
         // Auto-hide HUD after 4 seconds of active playback (never while user is scrubbing)
         LaunchedEffect(uiControlsVisible, uiIsPlaying, uiIsBuffering, uiActiveSheet, uiLocked, effectiveScrubbing) {
-            if (uiControlsVisible && uiIsPlaying && !uiIsBuffering && !effectiveScrubbing && uiActiveSheet == null && !uiLocked && uiErrorMsg == null && !uiP2pVisible) {
+            if (uiControlsVisible && uiIsPlaying && !uiIsBuffering && !effectiveScrubbing && uiActiveSheet == null && !uiLocked && uiErrorMsg == null) {
                 delay(4_200L)
                 uiControlsVisible = false
             }
@@ -2904,7 +2895,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = true)
-                        if (uiActiveSheet != null || uiShowDownloadPicker || uiP2pVisible || !uiErrorMsg.isNullOrBlank()) {
+                        if (uiActiveSheet != null || uiShowDownloadPicker || !uiErrorMsg.isNullOrBlank()) {
                             return@awaitEachGesture
                         }
                         val downPos = down.position
@@ -2947,7 +2938,7 @@ class NativePlayerActivity : AppCompatActivity() {
                             val remainingMs = (longPressTimeoutMs - (System.currentTimeMillis() - downTime)).coerceAtLeast(1L)
                             val ev = withTimeoutOrNull(remainingMs) { awaitPointerEvent() }
                             if (ev == null) {
-                                if (!inControlBarZone && !isLive && player != null && uiActiveSheet == null && !uiShowDownloadPicker && !uiP2pVisible && uiErrorMsg == null) {
+                                if (!inControlBarZone && !isLive && player != null && uiActiveSheet == null && !uiShowDownloadPicker && uiErrorMsg == null) {
                                     mode = 3
                                     pendingSingleTapJob?.cancel()
                                     pendingSingleTapJob = null
@@ -3116,7 +3107,7 @@ class NativePlayerActivity : AppCompatActivity() {
         ) {
             // Subtle top + bottom scrims when controls visible
             AnimatedVisibility(
-                visible = uiControlsVisible && !uiLocked && !uiP2pVisible && uiErrorMsg == null,
+                visible = uiControlsVisible && !uiLocked && uiErrorMsg == null,
                 enter = fadeIn(tween(180)),
                 exit = fadeOut(tween(180)),
                 modifier = Modifier.fillMaxSize()
@@ -3136,7 +3127,7 @@ class NativePlayerActivity : AppCompatActivity() {
             }
 
             // Minimal centered smoked-glass loading indicator
-            if ((uiProviderDiscovery || (uiIsBuffering && !uiP2pVisible)) && uiErrorMsg == null) {
+            if ((uiProviderDiscovery || uiIsBuffering) && uiErrorMsg == null) {
                 val animateLoader = remember { prefs.getPlayerLoadingAnimationEnabled() }
                 Box(
                     modifier = Modifier
@@ -3406,7 +3397,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
             // Top & Bottom Icon-Only Smoked Glass Controls
             AnimatedVisibility(
-                visible = uiControlsVisible && !uiLocked && !uiP2pVisible && uiErrorMsg == null && uiActiveSheet == null,
+                visible = uiControlsVisible && !uiLocked && uiErrorMsg == null && uiActiveSheet == null,
                 enter = fadeIn(tween(180)),
                 exit = fadeOut(tween(160)),
                 modifier = Modifier.fillMaxSize()
@@ -3820,7 +3811,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
             // Skip Intro / Outro Smoked Glass Pill (powered by AniSkip + IntroDB)
             AnimatedVisibility(
-                visible = uiShowSkipIntro && !uiShowNextEpCard && !uiLocked && !uiP2pVisible && uiErrorMsg == null && uiActiveSheet == null,
+                visible = uiShowSkipIntro && !uiShowNextEpCard && !uiLocked && uiErrorMsg == null && uiActiveSheet == null,
                 enter = fadeIn(tween(200)),
                 exit = fadeOut(tween(160)),
                 modifier = Modifier
@@ -3877,7 +3868,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
             // Sleek 10-second Next Episode Auto-Countdown Card
             AnimatedVisibility(
-                visible = uiShowNextEpCard && !uiLocked && !uiP2pVisible && uiErrorMsg == null && uiActiveSheet == null,
+                visible = uiShowNextEpCard && !uiLocked && uiErrorMsg == null && uiActiveSheet == null,
                 enter = fadeIn(tween(240)) + slideInVertically(tween(260)) { it / 2 },
                 exit = fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 2 },
                 modifier = Modifier
@@ -3950,316 +3941,6 @@ class NativePlayerActivity : AppCompatActivity() {
                             modifier = Modifier.weight(1f),
                             onClick = { launchNextEpisode() }
                         )
-                    }
-                }
-            }
-
-            // P2P Swarm Prebuffer Radar & Glass HUD
-            if (uiP2pVisible) {
-                val p2pAnim = rememberInfiniteTransition(label = "p2pAvoPrebuffer")
-                val orbitAngle by p2pAnim.animateFloat(
-                    initialValue = 0f,
-                    targetValue = 360f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 2200, easing = LinearEasing),
-                        repeatMode = RepeatMode.Restart
-                    ),
-                    label = "p2pOrbit"
-                )
-                val pulseScale by p2pAnim.animateFloat(
-                    initialValue = 0.88f,
-                    targetValue = 1.08f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-                        repeatMode = RepeatMode.Reverse
-                    ),
-                    label = "p2pPulse"
-                )
-                val shimmerOffset by p2pAnim.animateFloat(
-                    initialValue = -0.35f,
-                    targetValue = 1.35f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 1600, easing = LinearEasing),
-                        repeatMode = RepeatMode.Restart
-                    ),
-                    label = "p2pShimmer"
-                )
-                val animatedProgress by animateFloatAsState(
-                    targetValue = uiP2pProgress.coerceIn(0.02f, 1f),
-                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessLow),
-                    label = "p2pProgressSmooth"
-                )
-                val pctDisplay = (animatedProgress * 100f).toInt().coerceIn(0, 100)
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(Color(0xD80A1220), Color(0xEC03050A))
-                            )
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .widthIn(max = 420.dp)
-                            .fillMaxWidth(0.88f)
-                            .frostedGlass(
-                                shape = RoundedCornerShape(28.dp),
-                                baseTint = PlayerGlassColors.GlassDrawer,
-                                sheenTopAlpha = 0.14f,
-                                borderAlpha = 0.24f
-                            )
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 22.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            // Badge label
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(Color(0x1E38BDF8))
-                                    .border(1.dp, Color(0x4438BDF8), RoundedCornerShape(50))
-                                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .graphicsLayer {
-                                            scaleX = pulseScale
-                                            scaleY = pulseScale
-                                        }
-                                        .clip(CircleShape)
-                                        .background(glassAccent)
-                                )
-                                Text(
-                                    text = "P2P FAST PREBUFFER",
-                                    color = Color(0xFFE0F2FE),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.2.sp
-                                )
-                            }
-
-                            // Concentric radar sweep + glowing progress ring + live % readout
-                            Box(
-                                modifier = Modifier.size(116.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                    val strokePx = 7.dp.toPx()
-                                    val thinStrokePx = 2.dp.toPx()
-                                    val inset = strokePx / 2f + 6.dp.toPx()
-                                    val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
-                                    val topLeft = Offset(inset, inset)
-                                    val center = Offset(size.width / 2f, size.height / 2f)
-
-                                    // Subtle breathing outer halo
-                                    drawCircle(
-                                        color = glassAccent.copy(alpha = 0.08f),
-                                        radius = (size.minDimension / 2f) * pulseScale.coerceAtMost(1f)
-                                    )
-                                    // Background ring track
-                                    drawArc(
-                                        color = Color.White.copy(alpha = 0.12f),
-                                        startAngle = 0f,
-                                        sweepAngle = 360f,
-                                        useCenter = false,
-                                        topLeft = topLeft,
-                                        size = arcSize,
-                                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                                    )
-                                    // Rotating radar sweep arc
-                                    rotate(degrees = orbitAngle, pivot = center) {
-                                        drawArc(
-                                            brush = Brush.sweepGradient(
-                                                colors = listOf(
-                                                    Color.Transparent,
-                                                    glassAccent.copy(alpha = 0.18f),
-                                                    glassAccent.copy(alpha = 0.85f),
-                                                    Color.White.copy(alpha = 0.95f)
-                                                )
-                                            ),
-                                            startAngle = 0f,
-                                            sweepAngle = 115f,
-                                            useCenter = false,
-                                            topLeft = Offset(inset - 5.dp.toPx(), inset - 5.dp.toPx()),
-                                            size = Size(arcSize.width + 10.dp.toPx(), arcSize.height + 10.dp.toPx()),
-                                            style = Stroke(width = thinStrokePx, cap = StrokeCap.Round)
-                                        )
-                                    }
-                                    // Actual buffer completion arc
-                                    drawArc(
-                                        brush = Brush.linearGradient(
-                                            colors = listOf(Color(0xFF38BDF8), Color(0xFF818CF8), Color.White)
-                                        ),
-                                        startAngle = -90f,
-                                        sweepAngle = (animatedProgress * 360f).coerceIn(10f, 360f),
-                                        useCenter = false,
-                                        topLeft = topLeft,
-                                        size = arcSize,
-                                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                                    )
-                                }
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(
-                                        text = "$pctDisplay%",
-                                        color = Color.White,
-                                        fontSize = 24.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontFamily = FontFamily.Monospace
-                                    )
-                                    Text(
-                                        text = if (pctDisplay >= 95) "READY" else "BUFFER",
-                                        color = glassAccent.copy(alpha = 0.9f),
-                                        fontSize = 8.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 1.2.sp
-                                    )
-                                }
-                            }
-
-                            Text(
-                                text = uiP2pStatus,
-                                color = Color.White,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2
-                            )
-
-                            // Glowing animated horizontal bar with shimmer highlight
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(50))
-                                    .background(Color.White.copy(alpha = 0.14f))
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .fillMaxWidth(animatedProgress.coerceIn(0.04f, 1f))
-                                        .clip(RoundedCornerShape(50))
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                colors = listOf(Color(0xFF0EA5E9), glassAccent, Color.White)
-                                            )
-                                        )
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                colorStops = arrayOf(
-                                                    (shimmerOffset - 0.18f).coerceIn(0f, 1f) to Color.Transparent,
-                                                    shimmerOffset.coerceIn(0f, 1f) to Color.White.copy(alpha = 0.42f),
-                                                    (shimmerOffset + 0.18f).coerceIn(0f, 1f) to Color.Transparent
-                                                )
-                                            )
-                                        )
-                                )
-                            }
-
-                            val hideTorrentStats = remember { prefs.getSettingBoolean("p2p_hide_torrent_stats", false) }
-                            if (!hideTorrentStats) {
-                                // 4-tile live telemetry strip
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    val tiles = listOf(
-                                        "PEERS" to uiP2pPeers.toString(),
-                                        "SEEDS" to uiP2pSeeders.toString(),
-                                        "SPEED" to uiP2pSpeed,
-                                        "CACHE" to uiP2pBufferMb.substringBefore(" / ")
-                                    )
-                                    tiles.forEach { (label, value) ->
-                                        Column(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(Color.White.copy(alpha = 0.06f))
-                                                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
-                                                .padding(vertical = 7.dp, horizontal = 4.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(
-                                                text = label,
-                                                color = PlayerGlassColors.TextSecondary,
-                                                fontSize = 8.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                letterSpacing = 0.8.sp
-                                            )
-                                            Text(
-                                                text = value,
-                                                color = Color.White,
-                                                fontSize = 10.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontFamily = FontFamily.Monospace,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                GlassPillButton(
-                                    label = "Play Now",
-                                    highlighted = true,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        val targetUrl = currentActiveUrl()
-                                        if (isP2pStreamUrl(targetUrl)) {
-                                            val engine = com.ariful.euthopiar.data.AvoRepository.torrentEngine(this@NativePlayerActivity)
-                                            val parsed = engine.parseInbuiltTorrentUrl(targetUrl)
-                                            val status = parsed?.let {
-                                                runCatching {
-                                                    engine.getStatus(it.first, it.second, it.third.first, it.third.second)
-                                                }.getOrNull()
-                                            }
-                                            if (status != null && status.ready && status.localStreamUrl.isNotBlank()) {
-                                                prebufferCancelFlag?.set(true)
-                                                uiP2pVisible = false
-                                                uiIsBuffering = true
-                                                activePlaybackUrlOverride = status.localStreamUrl
-                                                startPlaybackUrl(status.localStreamUrl)
-                                            } else {
-                                                Toast.makeText(
-                                                    this@NativePlayerActivity,
-                                                    "Fetching torrent metadata from peers...",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        } else if (targetUrl.isNotBlank()) {
-                                            prebufferCancelFlag?.set(true)
-                                            uiP2pVisible = false
-                                            startPlaybackUrl(targetUrl)
-                                        }
-                                    }
-                                )
-                                if (currentFallbackIdx + 1 < fallbackUrls.size) {
-                                    GlassPillButton(
-                                        label = "Next Server",
-                                        highlighted = false,
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { advanceToNextFallbackOrError("Skipped server.") }
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -5445,9 +5126,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
         // 4. Optional cloud transcode only when backend mode is active
         if (!isLive && !prefs.isZeroBackendMode() && tier != "4K" &&
-            !currentActiveUrl().startsWith("stremio-lazy://", true) &&
-            !currentActiveUrl().startsWith("inbuilt-torrent://", true) &&
-            !currentActiveUrl().contains("/api/torrent/stream", true)
+            !currentActiveUrl().startsWith("stremio-lazy://", true)
         ) {
             switchToServerTranscodeQuality(tier)
             return
@@ -5890,7 +5569,6 @@ class NativePlayerActivity : AppCompatActivity() {
         url.contains(".mpd", true) -> "DASH"
         url.contains(".mp4", true) -> "MP4"
         url.contains(".mkv", true) -> "MKV"
-        url.startsWith("inbuilt-torrent://", true) || url.contains("/api/torrent/stream", true) -> "P2P"
         else -> ""
     }
 
@@ -5962,7 +5640,7 @@ class NativePlayerActivity : AppCompatActivity() {
             return rebuilt.build().toString()
         }
 
-        if (cleanUrl.startsWith("inbuilt-torrent://", true) || cleanUrl.contains("/api/torrent/stream", true) ||
+        if (isP2pStreamUrl(cleanUrl) ||
             PlayerPlaybackNetworking.isLoopbackHost(Uri.parse(cleanUrl).host.orEmpty()) ||
             cleanUrl.startsWith(serverBase, true)
         ) {
@@ -6262,7 +5940,6 @@ class NativePlayerActivity : AppCompatActivity() {
 
     private fun switchToMirror(mirrorIndex: Int) {
         prebufferCancelFlag?.set(true)
-        uiP2pVisible = false
         val preserved = captureExactSwitchPositionMs()
         runCatching { player?.stop() }
         if (!isLive && preserved >= 1_000L) {
@@ -6540,14 +6217,14 @@ class NativePlayerActivity : AppCompatActivity() {
                         bufferingExtensionCount = 0
                         val hasBackup = !proxyRelayAttempted || currentFallbackIdx + 1 < fallbackUrls.size
                         val activeNow = currentActiveUrl()
-                        val isLocalTorrent = activeNow.contains("127.0.0.1:", true)
-                        val isProxyOrRemux = activeNow.contains("/api/stream-proxy", true) || activeNow.contains("remux=1", true) || isLocalTorrent
+                        val isLocalProxy = activeNow.contains("127.0.0.1:", true)
+                        val isProxyOrRemux = activeNow.contains("/api/stream-proxy", true) || activeNow.contains("remux=1", true) || isLocalProxy
                         val isCloudTranscode = uiTranscodeQuality != null || activeNow.contains("quality=", true)
                         val isSeekingOrResuming = !isLive && (pendingInitialResumeMs >= 4_000L || activeSeekPendingMs >= 4_000L)
                         val stallTimeoutMs = when {
                             isLive && isProxyOrRemux -> 12_000L
                             isLive -> 8_000L
-                            isLocalTorrent -> 26_000L
+                            isLocalProxy -> 26_000L
                             isCloudTranscode -> 22_000L
                             !isLive && hasPlayedCurrentServer -> 18_000L
                             hasBackup && isProxyOrRemux -> 14_000L
@@ -6557,9 +6234,7 @@ class NativePlayerActivity : AppCompatActivity() {
                             else -> 14_000L
                         }
                         uiHandler.postDelayed(bufferingTimeout, stallTimeoutMs)
-                        if (!uiP2pVisible) {
-                            uiIsBuffering = true
-                        }
+                        uiIsBuffering = true
                         uiErrorMsg = null
                     }
                     Player.STATE_READY -> {
@@ -6627,7 +6302,6 @@ class NativePlayerActivity : AppCompatActivity() {
                         uiHandler.removeCallbacks(bufferingTimeout)
                         recordServerResult(currentActiveUrl(), true, System.currentTimeMillis() - activeServerStartedAt)
                         uiIsBuffering = false
-                        uiP2pVisible = false
                         uiErrorMsg = null
                         applySubtitleStyle()
                         captureWorkingProviderAndMoment(
@@ -6963,9 +6637,7 @@ class NativePlayerActivity : AppCompatActivity() {
         }
         val isProxyQualityTranscode =
             uiTranscodeQuality != null ||
-                ((activeUrlForTranscodeCheck.contains("/api/stream-proxy", true) ||
-                    activeUrlForTranscodeCheck.startsWith("inbuilt-torrent://", true) ||
-                    activeUrlForTranscodeCheck.contains("/api/torrent/stream", true)) &&
+                (activeUrlForTranscodeCheck.contains("/api/stream-proxy", true) &&
                     activeUrlForTranscodeCheck.contains("quality=", true))
         if (isProxyQualityTranscode) {
             revertFromTranscodeQuality()
@@ -7041,9 +6713,9 @@ class NativePlayerActivity : AppCompatActivity() {
 
         val isHttpBlocked = httpCode in listOf(403, 454, 457, 461, 475)
         val curActiveForRetry = currentActiveUrl()
-        val isLocalTorrentRetry = curActiveForRetry.contains("127.0.0.1:", true)
-        // If this provider was already playing smoothly mid-movie (or is our local prebuffered torrent engine) and hit a transient drop, retry IN-PLACE first
-        if (!isLive && !isHardDeadHttp && !isHttpBlocked && httpCode != 429 && (hasPlayedCurrentServer || isLocalTorrentRetry) && inPlaceReconnectCount < 2) {
+        val isLocalProxyRetry = curActiveForRetry.contains("127.0.0.1:", true)
+        // If this provider was already playing smoothly mid-movie (or is our local proxy) and hit a transient drop, retry IN-PLACE first
+        if (!isLive && !isHardDeadHttp && !isHttpBlocked && httpCode != 429 && (hasPlayedCurrentServer || isLocalProxyRetry) && inPlaceReconnectCount < 2) {
             inPlaceReconnectCount++
             if (curActiveForRetry.contains("remux=1", true) && preserved >= 1_500L && performServerRemuxSeek(preserved)) {
                 return
@@ -7298,7 +6970,7 @@ class NativePlayerActivity : AppCompatActivity() {
         }
 
         if (prefs.isZeroBackendMode() || serverBase.isBlank()) return false
-        if (cleanUrl.startsWith("inbuilt-torrent://", true) || cleanUrl.contains("/api/torrent/stream", true) ||
+        if (isP2pStreamUrl(cleanUrl) ||
             PlayerPlaybackNetworking.isLoopbackHost(Uri.parse(cleanUrl).host.orEmpty()) ||
             cleanUrl.startsWith(serverBase, true)
         ) {
@@ -7346,7 +7018,6 @@ class NativePlayerActivity : AppCompatActivity() {
     private fun showPlaybackError(message: String) {
         uiErrorMsg = message
         uiIsBuffering = false
-        uiP2pVisible = false
     }
 
     private fun beginServerHealthCheck() {
@@ -7380,9 +7051,9 @@ class NativePlayerActivity : AppCompatActivity() {
                 add(url to (fallbackHeaderBundles.getOrNull(index) ?: Bundle()))
             }
         }.distinctBy { it.first }
-            .sortedBy { if (isP2pStreamUrl(it.first)) 1 else 0 }
+            .filterNot { isP2pStreamUrl(it.first) }
         if (candidates.size <= 1) {
-            beginLoadUrl(streamUrl)
+            beginLoadUrl(candidates.firstOrNull()?.first ?: streamUrl)
             return
         }
         uiIsBuffering = true
@@ -7407,12 +7078,11 @@ class NativePlayerActivity : AppCompatActivity() {
                         bundleHeaders.keySet().forEach { key -> bundleHeaders.getString(key)?.let { headerMap[key] = it } }
                         val (cleanUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawCandidateUrl, headerMap)
                         val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
-                        val isP2P = isP2pStreamUrl(cleanUrl)
 
                         val started = System.nanoTime()
-                        var reachable = isP2P
-                        var latencyMs = if (isP2P) 1_200L else 9_999L
-                        if (!isP2P && (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://"))) {
+                        var reachable = false
+                        var latencyMs = 9_999L
+                        if (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) {
                             try {
                                 val requestBuilder = Request.Builder().url(cleanUrl).get()
                                     .header("X-Avo-Probe", "1")
@@ -7474,10 +7144,9 @@ class NativePlayerActivity : AppCompatActivity() {
                         val successes = streamHealthPrefs.getInt(key + "_ok", 0)
                         val failures = streamHealthPrefs.getInt(key + "_fail", 0)
                         val historyPenalty = if (successes + failures == 0) 0L else failures * 1_500L / (successes + failures)
-                        val p2pPenalty = if (isP2P) 100_000L else 0L
-                        val score = if (reachable) latencyMs + p2pPenalty + historyPenalty + originalIndex * 5L else 30_000L + p2pPenalty + historyPenalty + originalIndex * 5L
+                        val score = if (reachable) latencyMs + historyPenalty + originalIndex * 5L else 30_000L + historyPenalty + originalIndex * 5L
                         results[originalIndex] = Triple(candidate, score, reachable)
-                        if (reachable && !isP2P && winnerFound.compareAndSet(false, true)) {
+                        if (reachable && winnerFound.compareAndSet(false, true)) {
                             firstWinnerLatch.countDown()
                         }
                     } finally {
@@ -7554,16 +7223,16 @@ class NativePlayerActivity : AppCompatActivity() {
     private fun isP2pStreamUrl(url: String): Boolean =
         url.startsWith("inbuilt-torrent://", ignoreCase = true) ||
             url.startsWith("magnet:", ignoreCase = true) ||
-            url.contains("/api/torrent/stream", ignoreCase = true)
+            url.contains("/api/torrent/stream", ignoreCase = true) ||
+            url.substringBefore('?').endsWith(".torrent", ignoreCase = true)
 
     private fun beginLoadUrl(url: String) {
         prebufferCancelFlag?.set(true)
         if (url.startsWith("stremio-lazy://", ignoreCase = true)) {
             resolveLazyMirrorAndPlay(url)
         } else if (isP2pStreamUrl(url)) {
-            startP2PPrebufferAndPlay(url)
+            advanceToNextFallbackOrError("P2P streams are disabled.")
         } else {
-            uiP2pVisible = false
             startPlaybackUrl(url)
         }
     }
@@ -7632,7 +7301,7 @@ class NativePlayerActivity : AppCompatActivity() {
             activeServerStartedAt = System.currentTimeMillis()
 
             val mediaItem = buildMediaItem(effectiveUrl, forcedMimeOverride)
-            val isRemuxOrP2P = effectiveUrl.contains("remux=1", true) || effectiveUrl.contains("/api/torrent/stream", true) || effectiveUrl.contains("127.0.0.1:", true)
+            val isRemuxProxy = effectiveUrl.contains("remux=1", true) || effectiveUrl.contains("127.0.0.1:", true)
             val lowerTarget = effectiveUrl.substringBefore("#").substringBefore("?").lowercase()
             val isDisguisedSegmented = lowerTarget.endsWith("/master.txt") ||
                 lowerTarget.endsWith("/playlist.txt") ||
@@ -7647,9 +7316,9 @@ class NativePlayerActivity : AppCompatActivity() {
                 streamFormatHint.equals("dash", true) ||
                 clearKeyKids.isNotEmpty()
             val isLocalOfflineFile = isOfflinePlayback || isLocalOfflineUrl(effectiveUrl)
-            // Progressive VOD files (.mkv/.mp4/pixeldrain) use lock-free Resume Moment slice cache while live/remux/P2P go direct,
+            // Progressive VOD files (.mkv/.mp4/pixeldrain) use lock-free Resume Moment slice cache while live/remux go direct,
             // and offline file:// / content:// downloads MUST use DefaultDataSource (never OkHttpDataSource).
-            val useDirectNetworkOnly = isLive || isRemuxOrP2P
+            val useDirectNetworkOnly = isLive || isRemuxProxy
             val dsFactory: DataSource.Factory? = when {
                 isLocalOfflineFile -> localFileDataSourceFactory ?: DefaultDataSource.Factory(this)
                 useDirectNetworkOnly -> disguisedHlsFactory
@@ -7708,185 +7377,12 @@ class NativePlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun startP2PPrebufferAndPlay(torrentStreamUrl: String) {
-        val engine = com.ariful.euthopiar.data.AvoRepository.torrentEngine(this)
-        val parsed = engine.parseInbuiltTorrentUrl(torrentStreamUrl)
-        if (parsed == null) {
-            advanceToNextFallbackOrError("Invalid inbuilt torrent stream link.")
-            return
-        }
-        val infoHash = parsed.first
-        val fileIdx = parsed.second
-        val season = parsed.third.first
-        val episode = parsed.third.second
-        val trackers = parsed.third.third
-        val parsedUri = runCatching { Uri.parse(torrentStreamUrl) }.getOrNull()
-        val prebufferMb = if (parsedUri != null && parsedUri.isHierarchical) {
-            runCatching { parsedUri.getQueryParameter("prebufferMb")?.toIntOrNull() }.getOrNull()
-        } else {
-            null
-        } ?: 4
-
-        if (prebufferExecutor.isShutdown || isDestroyed || isFinishing) return
-        val cancelled = AtomicBoolean(false)
-        prebufferCancelFlag = cancelled
-
-        uiIsBuffering = false
-        uiErrorMsg = null
-        uiP2pVisible = true
-        uiP2pProgress = 0.04f
-        uiP2pPeers = 0
-        uiP2pSeeders = 0
-        uiP2pSpeed = "0 KB/s"
-        uiP2pBufferMb = "0.0 / $prebufferMb.0 MB"
-        uiP2pStatus = "Starting inbuilt BitTorrent engine..."
-        uiP2pStats = "Discovering DHT & tracker peers on-device..."
-
-        val prepareCompleted = AtomicBoolean(false)
-        val prepareError = AtomicBoolean(false)
-        val prepareErrMsg = java.util.concurrent.atomic.AtomicReference<String?>(null)
-
-        runCatching {
-            prebufferExecutor.execute {
-                try {
-                    val initStatus = engine.startPrepare(
-                        rawInfoHash = infoHash,
-                        extraTrackers = trackers,
-                        fileIdxParam = fileIdx,
-                        season = season,
-                        episode = episode,
-                        prebufferMb = prebufferMb
-                    )
-                    if (!initStatus.errorMessage.isNullOrBlank() && initStatus.infoHash.isBlank()) {
-                        prepareErrMsg.set(initStatus.errorMessage)
-                        prepareError.set(true)
-                    }
-                } catch (t: Throwable) {
-                    prepareErrMsg.set(t.message ?: "Failed to start inbuilt BitTorrent engine.")
-                    prepareError.set(true)
-                } finally {
-                    prepareCompleted.set(true)
-                }
-            }
-
-            prebufferExecutor.execute {
-                val startedAt = System.currentTimeMillis()
-                while (!cancelled.get() && !isDestroyed && !isFinishing) {
-                val elapsed = System.currentTimeMillis() - startedAt
-                val st = runCatching { engine.getStatus(infoHash, fileIdx, season, episode) }.getOrNull()
-                val metadataReady = st?.ready == true
-                val headReady = st?.headReady == true
-                val tailReady = st?.tailReady ?: true
-                val readyToPlay = st?.readyToPlay == true
-                val peers = st?.peers ?: 0
-                val seeders = st?.seeders ?: 0
-                val activeTrackers = st?.activeTrackers ?: 0
-                val dhtNodes = st?.dhtNodes ?: 0L
-                val speedKbps = st?.speedKbps ?: 0L
-                val displayBytes = st?.prebufferedBytes ?: 0L
-                val targetBytes = (st?.targetBytes ?: (prebufferMb.toLong() * 1024L * 1024L)).coerceAtLeast(1L)
-                val minReady = (st?.minReadyBytes ?: (128L * 1024L)).coerceAtLeast(64L * 1024L)
-                val prebufferedMb = displayBytes / (1024.0 * 1024.0)
-                val targetMb = targetBytes / (1024.0 * 1024.0)
-                val pct = (st?.launchProgressPct ?: 4).coerceIn(4, 100)
-                val localStreamUrl = st?.localStreamUrl.orEmpty()
-
-                runOnUiThread {
-                    if (!cancelled.get() && !isDestroyed) {
-                        val smoothProgress = (pct / 100f).coerceIn(0.04f, 1f)
-                        uiP2pProgress = maxOf(uiP2pProgress, smoothProgress)
-                        uiP2pPeers = peers
-                        uiP2pSeeders = seeders
-                        val speedLabel = if (speedKbps >= 1024L) {
-                            String.format(Locale.US, "%.1f MB/s", speedKbps / 1024.0)
-                        } else {
-                            "$speedKbps KB/s"
-                        }
-                        uiP2pSpeed = speedLabel
-                        uiP2pBufferMb = String.format(Locale.US, "%.2f / %.1f MB", prebufferedMb, targetMb)
-                        uiP2pStatus = when {
-                            readyToPlay -> "Buffer locked! Launching playback..."
-                            headReady && !tailReady -> "Fetching MP4 index (moov)..."
-                            metadataReady && prebufferedMb > 0.01 -> "Prebuffering sequential chunks ($pct%)..."
-                            peers > 0 -> "Connected to $peers peers ($seeders seeds) · fetching header..."
-                            activeTrackers > 0 -> "Announcing to $activeTrackers trackers & DHT ($dhtNodes nodes)..."
-                            else -> "Discovering BitTorrent peers & trackers..."
-                        }
-                        uiP2pStats = String.format(
-                            Locale.US,
-                            "P2P · Peers: %d · Seeds: %d · %s · DHT: %d · Trackers: %d",
-                            peers,
-                            seeders,
-                            speedLabel,
-                            dhtNodes,
-                            activeTrackers
-                        )
-                    }
-                }
-
-                val isP2pReady = localStreamUrl.isNotBlank() && (
-                    readyToPlay ||
-                        (metadataReady && headReady && tailReady && displayBytes >= minReady) ||
-                        (elapsed >= 18_000L && headReady && tailReady && displayBytes >= minOf(minReady, 512L * 1024L))
-                    )
-
-                if (isP2pReady) {
-                    if (!cancelled.get() && !isDestroyed && !isFinishing) {
-                        cancelled.set(true)
-                        runOnUiThread {
-                            if (isDestroyed || isFinishing) return@runOnUiThread
-                            uiP2pVisible = false
-                            uiIsBuffering = true
-                            activePlaybackUrlOverride = localStreamUrl
-                            startPlaybackUrl(localStreamUrl)
-                        }
-                    }
-                    break
-                }
-                if (prepareCompleted.get() && prepareError.get()) {
-                    cancelled.set(true)
-                    val msg = prepareErrMsg.get() ?: "Inbuilt BitTorrent engine failed to initialize."
-                    runOnUiThread {
-                        if (!isDestroyed && !isFinishing) advanceToNextFallbackOrError(msg)
-                    }
-                    break
-                }
-                if (elapsed >= 38_000L && !readyToPlay && prebufferedMb <= 0.05) {
-                    if (!cancelled.get() && !isDestroyed && !isFinishing) {
-                        cancelled.set(true)
-                        runOnUiThread {
-                            if (!isDestroyed && !isFinishing) {
-                                advanceToNextFallbackOrError("P2P swarm did not deliver playable video data in time.")
-                            }
-                        }
-                    }
-                    break
-                }
-                if (elapsed >= 28_000L && peers == 0 && speedKbps == 0L && prebufferedMb <= 0.01 && currentFallbackIdx + 1 < fallbackUrls.size) {
-                    cancelled.set(true)
-                    runOnUiThread {
-                        if (!isDestroyed && !isFinishing) advanceToNextFallbackOrError("No P2P swarm peers available.")
-                    }
-                    break
-                }
-
-                try {
-                    Thread.sleep(if (elapsed < 4_000L) 50L else 120L)
-                } catch (_: InterruptedException) {
-                    break
-                }
-            }
-            }
-        }
-    }
-
     private fun advanceToNextFallbackOrError(errorMsg: String) {
         if (isOfflinePlayback || isLocalOfflineUrl(streamUrl)) {
             showPlaybackError(errorMsg)
             return
         }
         prebufferCancelFlag?.set(true)
-        uiP2pVisible = false
         val preserved = capturePreservedPositionMs()
         if (!isLive && preserved > 0L) {
             startPosMs = preserved
@@ -8426,7 +7922,7 @@ class NativePlayerActivity : AppCompatActivity() {
                                     }
                                     hasDirect && collected.size >= 4
                                 }
-                                // Stop early once we have healthy direct/P2P candidates to avoid burning bandwidth while streaming
+                                // Stop early once we have healthy direct candidates to avoid burning bandwidth while streaming
                                 if (shouldStopEarly) {
                                     throw CancellationException("enough_candidates")
                                 }
@@ -8634,17 +8130,13 @@ class NativePlayerActivity : AppCompatActivity() {
         runCatching { player?.stop() }
         runCatching { player?.release() }
         player = null
-        if (::prefs.isInitialized &&
-            runCatching { prefs.getSettingBoolean("auto_clear_p2p_exit", true) }.getOrDefault(true)
-        ) {
-            val appCtx = applicationContext
-            Thread(
-                { runCatching { StreamingPlaybackCacheManager.clearP2pTempCache(appCtx) } },
-                "AvoP2pTempClean"
-            ).apply {
-                isDaemon = true
-                start()
-            }
+        val appCtx = applicationContext
+        Thread(
+            { runCatching { StreamingPlaybackCacheManager.clearP2pTempCache(appCtx) } },
+            "AvoLegacyP2pClean"
+        ).apply {
+            isDaemon = true
+            start()
         }
         super.onDestroy()
     }

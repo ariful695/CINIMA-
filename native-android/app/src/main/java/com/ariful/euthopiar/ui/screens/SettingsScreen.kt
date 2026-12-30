@@ -304,8 +304,6 @@ private val SETTINGS_SEARCH_INDEX = listOf(
     SettingsIndexItem("aspect", "Default Aspect Ratio", "Fit, Fill, Zoom, 16:9 or 4:3 player framing", EuthopiarSettingsRoute.PLAYBACK, Icons.Outlined.AspectRatio, "stretch crop screen ratio"),
     SettingsIndexItem("failover", "Smart Stream Failover", "Auto-switch to backup servers", EuthopiarSettingsRoute.PLAYBACK, Icons.Outlined.Refresh, "fallback error"),
     SettingsIndexItem("passthrough", "Audio Passthrough", "Direct Dolby & DTS output", EuthopiarSettingsRoute.PLAYBACK, Icons.Outlined.Tune, "sound surround"),
-    SettingsIndexItem("p2p", "Allow P2P Torrent Streams", "Include BitTorrent and magnet links", EuthopiarSettingsRoute.PLAYBACK, Icons.Outlined.Cable, "torrent swarm"),
-    SettingsIndexItem("p2pengine", "P2P Engine Profile & Cache", "Seeding upload, stats overlay, Soft/Balanced/Fast, cache size", EuthopiarSettingsRoute.PLAYBACK, Icons.Outlined.Cable, "torrent upload seed buffer gb"),
     SettingsIndexItem("seek", "Seek Interval", "Double-tap forward & rewind step", EuthopiarSettingsRoute.PLAYBACK, Icons.Outlined.PlayArrow, "skip jump seconds"),
     SettingsIndexItem("autoplay", "Auto-Play Next Episode", "Continue next chapter automatically", EuthopiarSettingsRoute.PLAYBACK, Icons.Outlined.PlayArrow, "countdown binge"),
     SettingsIndexItem("skipintro", "Auto-Skip Intro & Outro", "Skip opening sequence and credits", EuthopiarSettingsRoute.PLAYBACK, Icons.Outlined.PlayArrow, "opening theme"),
@@ -324,15 +322,15 @@ private val SETTINGS_SEARCH_INDEX = listOf(
     SettingsIndexItem("server", "Stream Aggregator Server", "Configure backend URL and test latency", EuthopiarSettingsRoute.INTEGRATIONS, Icons.Outlined.CloudDone, "api backend host"),
     SettingsIndexItem("doh", "DNS-over-HTTPS Provider", "Cloudflare, Google, Quad9, AdGuard or Off", EuthopiarSettingsRoute.INTEGRATIONS, Icons.Outlined.Dns, "dns privacy isp bypass"),
     SettingsIndexItem("audiolang", "Preferred Audio Languages", "Priority track languages (Hindi, Bengali, English)", EuthopiarSettingsRoute.INTEGRATIONS, Icons.Outlined.Translate, "dub audio"),
-    SettingsIndexItem("debrid", "Debrid Cloud Services", "Real-Debrid, AllDebrid & TorBox API keys", EuthopiarSettingsRoute.INTEGRATIONS, Icons.Outlined.Key, "cache torrent key"),
+    SettingsIndexItem("debrid", "Debrid Cloud Services", "Real-Debrid, AllDebrid & TorBox API keys", EuthopiarSettingsRoute.INTEGRATIONS, Icons.Outlined.Key, "cache debrid key"),
     SettingsIndexItem("cloudsync", "Cloud & Backup Sync Scopes", "Choose settings, watchlist, playback, playlists & addons", EuthopiarSettingsRoute.INTEGRATIONS, Icons.Outlined.CloudSync, "supabase sync backup"),
     SettingsIndexItem("simkl", "Simkl Watchlist & History", "Live scrobbling & Plan to Watch sync", EuthopiarSettingsRoute.INTEGRATIONS, Icons.Outlined.Cable, "anime sync"),
     SettingsIndexItem("trakt", "Trakt.tv Tracking", "Scrobbling, watchlist, resume & lists sync", EuthopiarSettingsRoute.INTEGRATIONS, Icons.Outlined.Cable, "history sync"),
     SettingsIndexItem("tvcompanion", "AVOPLAY TV Companion", "Pair & control playback on Android TV", EuthopiarSettingsRoute.TV_COMPANION, Icons.Outlined.Tv, "remote cast tv"),
     SettingsIndexItem("plugins", "Plugins & Scrapers", "Repositories, Stremio/Nuvio/CloudStream & health", EuthopiarSettingsRoute.PLUGINS, Icons.Outlined.Extension, "addons sources"),
-    SettingsIndexItem("cache", "Clear Cache & Breakdown", "Artwork, player, HTTP & P2P temp files", EuthopiarSettingsRoute.STORAGE, Icons.Outlined.CleaningServices, "storage space free"),
+    SettingsIndexItem("cache", "Clear Cache & Breakdown", "Artwork, player & HTTP cache files", EuthopiarSettingsRoute.STORAGE, Icons.Outlined.CleaningServices, "storage space free"),
     SettingsIndexItem("maxcache", "Maximum Cache Limit", "Cap automatic disk cache between 250 MB and 2 GB", EuthopiarSettingsRoute.STORAGE, Icons.Outlined.Storage, "quota limit size"),
-    SettingsIndexItem("retention", "Automatic Cache Cleanup", "Prune stale files & clear P2P cache on exit", EuthopiarSettingsRoute.STORAGE, Icons.Outlined.Storage, "days auto delete"),
+    SettingsIndexItem("retention", "Automatic Cache Cleanup", "Prune stale video & poster cache files automatically", EuthopiarSettingsRoute.STORAGE, Icons.Outlined.Storage, "days auto delete"),
     SettingsIndexItem("downloads", "Downloads & Wi-Fi Only", "Download quality, folder & offline video list", EuthopiarSettingsRoute.STORAGE, Icons.Outlined.Download, "offline save"),
     SettingsIndexItem("downloaddir", "Download Directory", "Choose custom folder for offline video downloads", EuthopiarSettingsRoute.STORAGE, Icons.Outlined.FolderOpen, "path sdcard location"),
     SettingsIndexItem("backup", "Export & Import Configuration", "Backup settings, profiles & providers to JSON", EuthopiarSettingsRoute.STORAGE, Icons.Outlined.SettingsBackupRestore, "restore json"),
@@ -440,11 +438,6 @@ fun SettingsScreen(
     var playerAspectRatio by remember { mutableStateOf(prefs.getSettingString("player_aspect_ratio", "FIT")) }
     var smartFailover by remember { mutableStateOf(prefs.getSettingBoolean("smart_failover", true)) }
     var audioPassthrough by remember { mutableStateOf(prefs.getSettingBoolean("audio_passthrough", false)) }
-    var allowP2p by remember { mutableStateOf(prefs.isAllowP2pEnabled()) }
-    var p2pEnableUpload by remember { mutableStateOf(prefs.getSettingBoolean("p2p_enable_upload", true)) }
-    var p2pHideStats by remember { mutableStateOf(prefs.getSettingBoolean("p2p_hide_torrent_stats", false)) }
-    var p2pTorrentProfile by remember { mutableStateOf(prefs.getSettingString("p2p_torrent_profile", "BALANCED")) }
-    var p2pCacheSize by remember { mutableStateOf(prefs.getSettingString("p2p_cache_size", "MB_512")) }
     var startupPrebufferSeconds by remember { mutableIntStateOf(prefs.getStartupPrebufferSeconds()) }
     var playerLoadingAnimation by remember { mutableStateOf(prefs.getPlayerLoadingAnimationEnabled()) }
     var seekSeconds by remember { mutableIntStateOf(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60)) }
@@ -504,7 +497,6 @@ fun SettingsScreen(
     var autoCacheCleanup by remember { mutableStateOf(prefs.getSettingBoolean("auto_cache_cleanup", true)) }
     var maxCacheLimitMb by remember { mutableIntStateOf(prefs.getSettingInt("max_cache_limit_mb", 1024).coerceIn(250, 4096)) }
     var cacheRetentionDays by remember { mutableIntStateOf(prefs.getSettingInt("cache_retention_days", 7)) }
-    var autoClearP2pOnExit by remember { mutableStateOf(prefs.getSettingBoolean("auto_clear_p2p_exit", true)) }
     var wifiOnlyDownloads by remember { mutableStateOf(prefs.getSettingBoolean("wifi_only_downloads", true)) }
     var customDownloadDir by remember { mutableStateOf(prefs.getSettingString("custom_download_dir", "")) }
     var downloadQuality by remember { mutableStateOf(prefs.getDownloadQuality()) }
@@ -599,11 +591,6 @@ fun SettingsScreen(
                 playerAspectRatio = prefs.getSettingString("player_aspect_ratio", "FIT")
                 smartFailover = prefs.getSettingBoolean("smart_failover", true)
                 audioPassthrough = prefs.getSettingBoolean("audio_passthrough", false)
-                allowP2p = prefs.isAllowP2pEnabled()
-                p2pEnableUpload = prefs.getSettingBoolean("p2p_enable_upload", true)
-                p2pHideStats = prefs.getSettingBoolean("p2p_hide_torrent_stats", false)
-                p2pTorrentProfile = prefs.getSettingString("p2p_torrent_profile", "BALANCED")
-                p2pCacheSize = prefs.getSettingString("p2p_cache_size", "MB_512")
                 autoPlayNext = prefs.getSettingBoolean("auto_play_next", true)
                 autoDownloadNextEp = prefs.getSettingBoolean("auto_download_next_ep", true)
                 autoDeleteWatchedDownloads = prefs.getSettingBoolean("auto_delete_watched_downloads", true)
@@ -1344,41 +1331,6 @@ fun SettingsScreen(
                             EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
                             EuthopiarSwitchRow("Audio passthrough", "Send Dolby & DTS audio directly to receivers", audioPassthrough, accent) {
                                 audioPassthrough = it; prefs.setSettingBoolean("audio_passthrough", it)
-                            }
-                            EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
-                            EuthopiarSwitchRow("Allow P2P torrent streams", "Include BitTorrent and magnet sources", allowP2p, accent) {
-                                allowP2p = it; prefs.setSettingBoolean("allow_p2p", it)
-                            }
-                            AnimatedVisibility(visible = allowP2p, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
-                                    EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
-                                    EuthopiarSwitchRow("Allow P2P upload / seeding", "Share downloaded pieces with torrent swarm peers", p2pEnableUpload, accent) {
-                                        p2pEnableUpload = it; prefs.setSettingBoolean("p2p_enable_upload", it)
-                                    }
-                                    EuthopiarSwitchRow("Hide torrent stats overlay", "Conceal peer count & speed badges while buffering", p2pHideStats, accent) {
-                                        p2pHideStats = it; prefs.setSettingBoolean("p2p_hide_torrent_stats", it)
-                                    }
-                                    Text("Torrent performance profile", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                                    EuthopiarChoiceGrid(
-                                        options = listOf("SOFT", "BALANCED", "FAST"),
-                                        labels = mapOf("SOFT" to "Soft", "BALANCED" to "Balanced", "FAST" to "Fast"),
-                                        selected = p2pTorrentProfile,
-                                        accent = accent,
-                                        controlBg = controlBgColor,
-                                        hairline = hairlineColor,
-                                        onSelect = { p2pTorrentProfile = it; prefs.setSettingString("p2p_torrent_profile", it) }
-                                    )
-                                    Text("P2P disk cache size", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                                    EuthopiarChoiceGrid(
-                                        options = listOf("NONE", "MB_512", "GB_1", "GB_2", "GB_5", "GB_10"),
-                                        labels = mapOf("NONE" to "None", "MB_512" to "512 MB", "GB_1" to "1 GB", "GB_2" to "2 GB", "GB_5" to "5 GB", "GB_10" to "10 GB"),
-                                        selected = p2pCacheSize,
-                                        accent = accent,
-                                        controlBg = controlBgColor,
-                                        hairline = hairlineColor,
-                                        onSelect = { p2pCacheSize = it; prefs.setSettingString("p2p_cache_size", it) }
-                                    )
-                                }
                             }
                         }
 
@@ -2747,7 +2699,7 @@ fun SettingsScreen(
 
                         EuthopiarSectionLabel("CACHE MAINTENANCE", horizontalPadding = 2.dp)
                         EuthopiarGlassCard(surfaceCardColor, hairlineColor, Modifier.gpuStaggeredEntrance(1)) {
-                            EuthopiarSwitchRow("Automatic cache cleanup", "Prunes expired video & P2P chunks while keeping posters fast", autoCacheCleanup, accent) {
+                            EuthopiarSwitchRow("Automatic cache cleanup", "Prunes expired video & HTTP temp chunks while keeping posters fast", autoCacheCleanup, accent) {
                                 autoCacheCleanup = it; prefs.setSettingBoolean("auto_cache_cleanup", it)
                             }
                             AnimatedVisibility(visible = autoCacheCleanup, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
@@ -2768,10 +2720,6 @@ fun SettingsScreen(
                                         }
                                     )
                                 }
-                            }
-                            EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
-                            EuthopiarSwitchRow("Auto-clear P2P cache on exit", "Frees BitTorrent stream chunks after leaving playback", autoClearP2pOnExit, accent) {
-                                autoClearP2pOnExit = it; prefs.setSettingBoolean("auto_clear_p2p_exit", it)
                             }
                             EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
                             Text("Maximum cache limit: ${if (maxCacheLimitMb >= 1000) "${DecimalFormat("0.0").format(maxCacheLimitMb / 1000.0)} GB" else "$maxCacheLimitMb MB"}", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
@@ -3225,16 +3173,14 @@ fun SettingsScreen(
             onDismissRequest = { showResetPlaybackDialog = false },
             containerColor = Color(0xFF121217),
             title = { Text("Reset playback defaults?", color = Color.White, fontWeight = FontWeight.Bold) },
-            text = { Text("Restores stream quality, buffer, decoder mode, aspect ratio, P2P profile, seek interval, automation toggles, and Caption Studio styling to defaults.", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp) },
+            text = { Text("Restores stream quality, buffer, decoder mode, aspect ratio, seek interval, automation toggles, and Caption Studio styling to defaults.", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp) },
             confirmButton = {
                 TextButton(onClick = {
                     prefs.resetPlaybackDefaults()
                     onSelectQuality("Auto"); onSelectBufferMb(50)
                     startupPrebufferSeconds = 1; playerLoadingAnimation = true
                     hardwareAccel = true; playerDecoderMode = "AUTO"; playerAspectRatio = "FIT"
-                    smartFailover = true; audioPassthrough = false; allowP2p = true
-                    p2pEnableUpload = true; p2pHideStats = false
-                    p2pTorrentProfile = "BALANCED"; p2pCacheSize = "MB_512"
+                    smartFailover = true; audioPassthrough = false
                     seekSeconds = 10; autoPlayNext = true; nextEpisodeCountdown = 8
                     autoSkipIntro = false; introDurationSec = 85; outroDurationSec = 30
                     subtitleSize = 18; subtitleColor = "WHITE"; subtitleFont = "SANS"; subtitleBold = true
@@ -3328,7 +3274,7 @@ fun SettingsScreen(
                     Text("• Redesigned Settings hub with live search & animated transitions", color = Color.White.copy(alpha = 0.8f), fontSize = 12.5.sp)
                     Text("• Full Caption Studio with live preview & player wiring", color = Color.White.copy(alpha = 0.8f), fontSize = 12.5.sp)
                     Text("• Catalog regions, App Language picker & Live Appearance preview", color = Color.White.copy(alpha = 0.8f), fontSize = 12.5.sp)
-                    Text("• Cache breakdown, P2P cleanup & JSON configuration backup/restore", color = Color.White.copy(alpha = 0.8f), fontSize = 12.5.sp)
+                    Text("• Cache breakdown, cleanup & JSON configuration backup/restore", color = Color.White.copy(alpha = 0.8f), fontSize = 12.5.sp)
                     Text("• Smooth Music Search & word-synced lyrics", color = Color.White.copy(alpha = 0.8f), fontSize = 12.5.sp)
                 }
             },

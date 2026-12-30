@@ -114,10 +114,9 @@ import com.ariful.euthopiar.ui.screens.MusicNowPlayingSheet
 import com.ariful.euthopiar.ui.screens.MusicPlayerController
 import com.ariful.euthopiar.ui.screens.MusicScreen
 import com.ariful.euthopiar.ui.screens.SearchScreen
+import com.ariful.euthopiar.ui.screens.ServerPickerSheet
 import com.ariful.euthopiar.ui.screens.SettingsScreen
 import com.ariful.euthopiar.ui.screens.cacheSelectedAutoplaySelection
-import com.ariful.euthopiar.ui.screens.resolveBestAutoplayStream
-import com.ariful.euthopiar.ui.screens.triggerAutoplayPrefetch
 import com.ariful.euthopiar.ui.theme.AvoColors
 import com.ariful.euthopiar.ui.theme.AvoPlayTheme
 import com.ariful.euthopiar.ui.theme.LocalAccentColor
@@ -909,11 +908,15 @@ private fun AvoPlayNativeApp(
         musicController.pauseForVideoPlayback()
         cacheSelectedAutoplaySelection(target, preferredQuality, selected, allSources, subtitles)
         val fallbackSources = allSources
-            .filter { it.url.isNotBlank() && it.url != selected.url }
-            .distinctBy { it.url }
-            .sortedBy {
-                if (it.isP2P || it.url.startsWith("inbuilt-torrent://", true) || it.url.startsWith("magnet:", true) || it.url.contains("/api/torrent/stream", true)) 1 else 0
+            .filter {
+                it.url.isNotBlank() &&
+                    it.url != selected.url &&
+                    !it.isP2P &&
+                    !it.url.startsWith("inbuilt-torrent://", true) &&
+                    !it.url.startsWith("magnet:", true) &&
+                    !it.url.contains("/api/torrent/stream", true)
             }
+            .distinctBy { it.url }
             .take(36)
         val fallbacks = ArrayList(fallbackSources.map { it.url })
         val fallbackHeaderBundles = ArrayList(fallbackSources.map { source ->
@@ -1067,21 +1070,7 @@ private fun AvoPlayNativeApp(
     }
 
     fun playMediaDirect(target: ServerPickerTarget) {
-        val progressKey = if (target.item.mediaType == MediaType.TV) {
-            "tv:${target.item.id}:s${(target.seasonNumber ?: 1).coerceAtLeast(1)}e${(target.episodeNumber ?: 1).coerceAtLeast(1)}"
-        } else {
-            "movie:${target.item.id}"
-        }
-        triggerAutoplayPrefetch(repository, target, preferredQuality)
-        val captured = prefs.getCapturedProvider(progressKey)
-        if (captured != null &&
-            captured.url.startsWith("http", ignoreCase = true) &&
-            !com.ariful.euthopiar.player.PlayerPlaybackNetworking.isStreamUrlLikelyExpired(captured.url)
-        ) {
-            launchCapturedProviderPlayer(target, captured)
-            return
-        }
-        launchDeferredStreamPlayer(target)
+        autoPlayTarget = target
     }
 
     fun launchLivePlayer(channel: LiveChannel, eventItem: LiveEventItem? = null) {
@@ -1469,7 +1458,7 @@ private fun AvoPlayNativeApp(
                     onEnableAllProviders = {
                         prefs.enableAllProviders()
                         disabledProviderIds = prefs.getDisabledProviderIds()
-                        Toast.makeText(context, "All Hindi, Anime & P2P providers activated", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "All Hindi, English & Anime direct providers activated", Toast.LENGTH_SHORT).show()
                     },
                     onAddCustomProvider = { name, url, kind ->
                         customProviders = prefs.addCustomProvider(name, url, kind)
@@ -1721,7 +1710,31 @@ private fun AvoPlayNativeApp(
             }
         }
 
-        // Direct playback opens NativePlayerActivity immediately; provider discovery runs inside the player.
+        // Old Server Picker modal (lists fast direct servers first: PALVIO, cncverse, cinezo, net mirror, 7 clouds, etc.)
+        val activePickerTarget = autoPlayTarget
+        if (activePickerTarget != null) {
+            ServerPickerSheet(
+                target = activePickerTarget,
+                repository = repository,
+                preferredQuality = preferredQuality,
+                onSelectStream = { selected, allSources, subtitles ->
+                    autoPlayTarget = null
+                    launchStreamPlayer(activePickerTarget, selected, allSources, subtitles)
+                },
+                onDownloadStream = { selected, allSources ->
+                    val ordered = (listOf(selected) + allSources).distinctBy { it.url.trim() }
+                    val built = buildCandidatesFromStreamSources(ordered)
+                    if (built.isNotEmpty()) {
+                        downloadPickerCandidates = built
+                        downloadPickerError = null
+                        downloadPickerPreseeded = true
+                    }
+                    autoPlayTarget = null
+                    downloadPickerTarget = activePickerTarget
+                },
+                onDismiss = { autoPlayTarget = null }
+            )
+        }
 
         // Subtle dimming scrim behind the expanding Now Playing player
         AnimatedVisibility(

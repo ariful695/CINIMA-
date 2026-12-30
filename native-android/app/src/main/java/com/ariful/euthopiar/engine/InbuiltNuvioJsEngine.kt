@@ -393,19 +393,29 @@ class InbuiltNuvioJsEngine(
         RegexOption.IGNORE_CASE
     )
     private val instantScraperIds = setOf(
-        "movy", "bingr", "net77", "freekz", "7movies", "fmovies", "netout", "arrowtv",
-        "racz", "uhdmovies", "vegamovies", "movies4u",
-        "castle", "cb-castle", "desiflix", "cb-desiflix", "netmirror", "cb-netmirror",
-        "hindmoviez", "cb-hindmoviez", "4khdhub", "cb-4khdhub", "hdhub4u", "cb-hdhub4u",
-        "vidrock", "vixsrc", "toonstream", "cb-toonstream", "puretoons", "cb-puretoons",
+        "palvio", "palviohd", "plavio", "plaviohd", "cb-palvio", "cb-plavio",
+        "cncverse", "cb-cncverse",
+        "cinezo", "cb-cinezo", "cinezo-live", "cinezo-net",
+        "netmirror", "cb-netmirror", "net-mirror", "net77", "cb-net77", "net11",
+        "7clouds", "7cloud", "cb-7clouds", "cb-7cloud", "sevenclouds", "7movies", "cb-7movies",
+        "movy", "bingr", "freekz", "fmovies", "netout", "arrowtv",
+        "racz", "uhdmovies", "vegamovies", "movies4u", "moviesdrive", "cb-moviesdrive",
+        "punkflix", "vidbolt", "vidnest",
+        "castle", "cb-castle", "desiflix", "cb-desiflix",
+        "hindmoviez", "cb-hindmoviez", "4khdhub", "cb-4khdhub", "hdhub4u", "cb-hdhub4u", "hdhub",
+        "vidrock", "vixsrc", "vidlink", "vidfast", "videasy", "1tamilmv",
+        "toonstream", "cb-toonstream", "puretoons", "cb-puretoons",
         "anikage", "cb-anikage", "anikototv", "cb-anikototv", "anikoto", "cb-anikoto",
         "allwish", "cb-allwish", "vidnest-anime", "anizone", "animetsu", "kurage", "cb-kurage",
         "reanime", "cb-reanime", "hianime", "cb-hianime", "animekai", "cb-animekai",
         "animepahe", "cb-animepahe", "allanime", "cb-allanime", "animeworld", "cb-animeworld",
         "animesalt", "cb-animesalt", "toonhub", "animelok"
     )
+    private val instantScraperPattern = Regex(
+        "palvio|plavio|cncverse|cinezo|net[-_\\s]*mirror|net77|net11|7[-_\\s]*cloud|seven[-_\\s]*cloud|4khdhub|hdhub|desiflix|castle|movies4u|moviesdrive|uhdmovies|vegamovies|movy|bingr|7movies|punkflix|vidbolt|vidnest",
+        RegexOption.IGNORE_CASE
+    )
     private val fastScraperIds = instantScraperIds + setOf(
-        "1tamilmv",
         "einthusan", "cb-einthusan", "hdplay4u", "cb-hdplay4u", "cb-vegamovies",
         "nuvio-vegamovies", "multimovies", "cb-multimovies", "playimdb", "cb-playimdb",
         "movieblast", "cb-movieblast", "allmovieland", "cb-allmovieland", "cinemacity",
@@ -413,7 +423,7 @@ class InbuiltNuvioJsEngine(
         "ls2allanimes", "cb-ls2allanimes", "animedekho", "anizen", "cb-anizen", "zinkmovies",
         "xdmovies", "dooflix", "ctgmovies", "cb-ctgmovies", "moonflix", "peachify", "cb-peachify",
         "gramcinema", "cb-gramcinema", "hdghartv", "cb-hdghartv", "fibwatch", "cb-fibwatch",
-        "cinefreak", "goated", "xpass", "1shows", "redflix", "vidlink", "vidfast", "videasy"
+        "cinefreak", "goated", "xpass", "1shows", "redflix"
     )
 
     private fun cacheKeyHash(url: String): String {
@@ -799,9 +809,11 @@ class InbuiltNuvioJsEngine(
                 ) continue
 
                 val scriptKey = "${s.baseUrl}/${s.filename}".lowercase(Locale.US)
-                if (lane == "instant" && sid !in instantScraperIds) continue
-                if (lane == "fast" && sid !in fastScraperIds) continue
-                if (lane == "deep" && sid in fastScraperIds) continue
+                val isInstantDirect = sid in instantScraperIds ||
+                    instantScraperPattern.containsMatchIn("${s.id} ${s.name} ${s.filename}")
+                if (lane == "instant" && !isInstantDirect) continue
+                if (lane == "fast" && !isInstantDirect && sid !in fastScraperIds) continue
+                if (lane == "deep" && (isInstantDirect || sid in fastScraperIds)) continue
                 if (claimedScriptKeys != null && !claimedScriptKeys.add(scriptKey)) continue
                 if (seenIds.add(scriptKey)) {
                     candidates.add(s)
@@ -812,9 +824,11 @@ class InbuiltNuvioJsEngine(
         val ordered = candidates.sortedWith(
             compareBy<ScraperMeta>(
                 { s ->
+                    val isVipFast = instantScraperPattern.containsMatchIn("${s.id} ${s.name} ${s.filename}")
                     val isEuthopiar = s.baseUrl.contains("TheARCreactorGUY/Plugins", ignoreCase = true)
                     when {
                         isAnime && (animeScraperKeywords.containsMatchIn("${s.id} ${s.name}") || s.supportedTypes.any { it.equals("anime", true) }) -> 0
+                        isVipFast -> 0
                         isEuthopiar -> if (isAnime) 1 else 0
                         else -> if (isAnime) 2 else 1
                     }

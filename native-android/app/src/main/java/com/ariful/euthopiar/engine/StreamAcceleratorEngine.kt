@@ -273,9 +273,8 @@ object StreamAcceleratorEngine {
     }
 
     /**
-     * Unified fast-start penalty for autoplay ranking (lower = starts sooner for everyone).
+     * Unified fast-start penalty for stream ranking (lower = starts sooner for everyone).
      * Balances real measured host health, circuit-breaker cooldowns, and link weight vs live network speed.
-     * High-seed P2P swarms can compete head-to-head in fastest-link-wins mode.
      */
     fun computeFastStartPenalty(
         source: StreamSource,
@@ -283,14 +282,7 @@ object StreamAcceleratorEngine {
     ): Int {
         val cls = classifyStream(source)
         if (cls == StreamClass.P2P_TORRENT) {
-            val seeds = (source.seeders ?: 0).coerceAtLeast(0)
-            return when {
-                seeds >= 80 -> 90
-                seeds >= 30 -> 200
-                seeds >= 10 -> 380
-                seeds >= 3 -> 750
-                else -> 1_600
-            }
+            return 50_000
         }
 
         var penalty = 0
@@ -416,9 +408,7 @@ object StreamAcceleratorEngine {
     ) {
         val clean = rawUrl.trim()
         if (!clean.startsWith("http", ignoreCase = true)) return
-        if (clean.contains("/api/torrent/stream", true) ||
-            clean.startsWith("inbuilt-torrent://", true) ||
-            clean.contains("127.0.0.1:", true) ||
+        if (clean.contains("127.0.0.1:", true) ||
             clean.contains("remux=1", true)
         ) return
 

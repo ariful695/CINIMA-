@@ -130,13 +130,6 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         .followSslRedirects(true)
         .build()
 
-    private val torrentLocalHttpClient: OkHttpClient by lazy {
-        httpClient.newBuilder()
-            .readTimeout(90, TimeUnit.SECONDS)
-            .writeTimeout(90, TimeUnit.SECONDS)
-            .build()
-    }
-
     private val fastProbeClient: OkHttpClient by lazy {
         httpClient.newBuilder()
             .connectTimeout(5, TimeUnit.SECONDS)
@@ -271,10 +264,11 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
 
     private fun isValidQueueUrl(url: String): Boolean {
         val trimmed = url.trim()
+        if (trimmed.contains("/api/torrent/stream", true) || trimmed.substringBefore('?').endsWith(".torrent", true)) {
+            return false
+        }
         return trimmed.startsWith("http://", true) ||
-            trimmed.startsWith("https://", true) ||
-            trimmed.startsWith("inbuilt-torrent://", true) ||
-            trimmed.startsWith("magnet:", true)
+            trimmed.startsWith("https://", true)
     }
 
     private fun unwrapProxyUrlAndHeaders(
@@ -702,7 +696,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
     }
 
     /**
-     * Queues all missing episodes of a season in the background by picking each episode's healthiest direct/P2P mirror.
+     * Queues all missing episodes of a season in the background by picking each episode's healthiest direct mirror.
      */
     fun enqueueSeasonBatch(
         targets: List<com.ariful.euthopiar.data.ServerPickerTarget>,
@@ -787,7 +781,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
     }
 
     /**
-     * Picks the healthiest non-circuit-broken direct stream first (falling back to top-seeded P2P torrent)
+     * Picks the healthiest non-circuit-broken direct stream first
      * and attaches backup mirrors as automatic failover sources.
      */
     fun enqueueBestHealthyDownload(
@@ -797,32 +791,30 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         turboMode: Boolean = _settings.value.turboMode
     ): String? {
         val usable = candidates.filter { src ->
-            isValidQueueUrl(src.url) &&
+            !src.isP2P &&
+                isValidQueueUrl(src.url) &&
                 !src.format.equals("youtube", true) &&
                 !src.url.contains("youtube.com", true) &&
                 !src.url.contains("youtu.be", true) &&
                 src.isReachable != false &&
                 !com.ariful.euthopiar.engine.StreamAcceleratorEngine.isHostPersistentlyUnhealthy(src.url)
         }
-        val pool = usable.ifEmpty { candidates.filter { isValidQueueUrl(it.url) && !it.format.equals("youtube", true) } }
+        val pool = usable.ifEmpty {
+            candidates.filter { !it.isP2P && isValidQueueUrl(it.url) && !it.format.equals("youtube", true) }
+        }
         if (pool.isEmpty()) return null
 
         val ranked = pool.sortedWith(
             compareBy<com.ariful.euthopiar.data.StreamSource> { src ->
-                val isP2p = src.isP2P || src.url.startsWith("inbuilt-torrent://", true) || src.url.startsWith("magnet:", true)
                 val isRemux = src.url.contains("remux=1", true)
                 when {
-                    !isP2p && !isRemux && src.isReachable == true -> 0
-                    !isP2p && !isRemux -> 1
-                    isP2p && (src.seeders ?: 0) >= 8 -> 2
-                    !isP2p && isRemux -> 3
-                    isP2p -> 4
-                    else -> 5
+                    !isRemux && src.isReachable == true -> 0
+                    !isRemux -> 1
+                    else -> 2
                 }
             }
                 .thenBy { com.ariful.euthopiar.engine.StreamAcceleratorEngine.computeFastStartPenalty(it) }
                 .thenBy { it.responseMs ?: it.pingMs ?: Long.MAX_VALUE }
-                .thenByDescending { it.seeders ?: 0 }
         )
         val primary = ranked.first()
         val fallbacks = ranked.drop(1).take(6).map {
@@ -1143,7 +1135,6 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                 DownloadSourceType.HLS -> runHlsDownload(job, jobDir, runToken)
                 DownloadSourceType.DASH -> runDashDownload(job, jobDir, runToken)
                 DownloadSourceType.ICY -> runIcyRecording(job, jobDir)
-                DownloadSourceType.TORRENT -> runTorrentDownload(job, jobDir, runToken)
                 else -> failJob(
                     job.id,
                     DownloadErrorCode.UNSUPPORTED_SOURCE,
@@ -1750,7 +1741,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                 bytesDone = existingLen,
                 activeConnections = 1,
                 maxConnections = 1,
-                activeLimitReason = if (existingLen > 0L) "Resuming stream..." else if (clientOverride != null) "P2P sequential stream" else "Single stream"
+                activeLimitReason = if (existingLen > 0L) "Resuming stream..." else "Single stream"
             ),
             forcePersist = true,
             forceEmit = true
@@ -1992,149 +1983,6 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                 delay(backoffDelayMs(attempts))
             }
         }
-    }
-
-    // ──────────────────────────────────────────────────────────────────────────
-    // INBUILT P2P / TORRENT ENGINE (On-device libtorrent4j sequential vault save)
-    // ──────────────────────────────────────────────────────────────────────────
-
-    private suspend fun runTorrentDownload(initialJob: DownloadJob, jobDir: File, runToken: Long) {
-        var job = initialJob
-        putJob(
-            job.copy(state = DownloadState.RESOLVING, activeLimitReason = "Connecting to P2P swarm..."),
-            forceEmit = true
-        )
-        val engine = com.ariful.euthopiar.data.AvoRepository.torrentEngine(appContext)
-        val parsed = engine.parseInbuiltTorrentUrl(job.sourceUrl)
-            ?: engine.parseInbuiltTorrentUrl(job.resolvedUrl)
-        if (parsed == null) {
-            failJob(job.id, DownloadErrorCode.TORRENT_ERROR, "Invalid torrent or magnet link.", runToken)
-            return
-        }
-        val infoHash = parsed.first
-        val fileIdx = parsed.second
-        val season = parsed.third.first
-        val episode = parsed.third.second
-        val trackers = parsed.third.third
-
-        val initStatus = runCatching {
-            engine.startPrepare(
-                rawInfoHash = infoHash,
-                extraTrackers = trackers,
-                fileIdxParam = fileIdx,
-                season = season,
-                episode = episode,
-                prebufferMb = 8
-            )
-        }.getOrElse { err ->
-            failJob(
-                job.id,
-                DownloadErrorCode.TORRENT_ERROR,
-                err.localizedMessage ?: "Failed to start BitTorrent engine.",
-                runToken
-            )
-            return
-        }
-        if (!initStatus.errorMessage.isNullOrBlank() && initStatus.infoHash.isBlank()) {
-            failJob(job.id, DownloadErrorCode.TORRENT_ERROR, initStatus.errorMessage.orEmpty(), runToken)
-            return
-        }
-
-        val startedAt = System.currentTimeMillis()
-        var lastUiUpdateMs = 0L
-        var readyStatus: com.ariful.euthopiar.engine.InbuiltTorrentStreamEngine.PrebufferStatus? = null
-        while (currentCoroutineContext().isActive && isCurrentRun(job.id, runToken)) {
-            val curState = synchronized(jobsById) { jobsById[job.id]?.state }
-            if (curState == DownloadState.PAUSED || curState == DownloadState.CANCELED) return
-
-            val st = engine.getStatus(infoHash, fileIdx, season, episode)
-            if (!st.errorMessage.isNullOrBlank() && st.infoHash.isBlank()) {
-                failJob(job.id, DownloadErrorCode.TORRENT_ERROR, st.errorMessage.orEmpty(), runToken)
-                return
-            }
-            if (st.ready && st.fileLength > 0L && st.localStreamUrl.isNotBlank()) {
-                readyStatus = st
-                break
-            }
-            val now = System.currentTimeMillis()
-            val elapsed = now - startedAt
-            if (elapsed - lastUiUpdateMs >= 750L || lastUiUpdateMs == 0L) {
-                lastUiUpdateMs = elapsed
-                val speedText = if (st.speedKbps > 0L) " · ${st.speedKbps} KB/s" else ""
-                val dhtText = if (st.dhtNodes > 0L) " · DHT ${st.dhtNodes}" else ""
-                putJob(
-                    job.copy(
-                        state = DownloadState.RESOLVING,
-                        activeLimitReason = "Swarm: ${st.peers} peers · ${st.seeders} seeds$speedText$dhtText"
-                    ),
-                    forceEmit = true
-                )
-            }
-            if (elapsed >= 120_000L) {
-                failJob(
-                    job.id,
-                    DownloadErrorCode.TORRENT_NO_METADATA,
-                    "P2P torrent metadata timed out (no reachable seeds).",
-                    runToken
-                )
-                return
-            }
-            delay(300L)
-        }
-        val finalStatus = readyStatus ?: return
-        if (!isCurrentRun(job.id, runToken)) return
-
-        val freeBytes = runCatching { StatFs(appContext.filesDir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
-        val required = (finalStatus.fileLength * 1.05).toLong()
-        if (freeBytes < required) {
-            failJob(
-                job.id,
-                DownloadErrorCode.NO_SPACE,
-                "Needs ${formatByteSize(required)} free in app storage (${formatByteSize(freeBytes)} available).",
-                runToken
-            )
-            return
-        }
-
-        val detectedExt = finalStatus.fileName
-            .substringAfterLast('.', "")
-            .lowercase(Locale.US)
-            .takeIf { it in setOf("mp4", "mkv", "webm", "avi", "mov", "m4v", "ts") }
-            ?: job.containerExt.ifBlank { "mkv" }
-        val detectedMime = when (detectedExt) {
-            "mkv" -> "video/x-matroska"
-            "webm" -> "video/webm"
-            "avi" -> "video/x-msvideo"
-            "mov" -> "video/quicktime"
-            "ts" -> "video/mp2t"
-            else -> "video/mp4"
-        }
-        val cleanTitle = if (job.title == "Media Download" && finalStatus.fileName.isNotBlank()) {
-            finalStatus.fileName.substringBeforeLast('.')
-        } else {
-            job.title
-        }
-        val safeName = sanitizeDownloadFileName(cleanTitle, detectedExt)
-        val finalFile = File(jobDir, safeName)
-        val partFile = File(jobDir, "$safeName.part")
-
-        job = job.copy(
-            resolvedUrl = finalStatus.localStreamUrl,
-            bytesTotal = finalStatus.fileLength,
-            supportsRanges = true,
-            containerExt = detectedExt,
-            mimeType = detectedMime,
-            fileName = safeName,
-            title = cleanTitle
-        )
-        putJob(job, forcePersist = true, forceEmit = true)
-        runDirectSingleStream(
-            job = job,
-            partFile = partFile,
-            finalFile = finalFile,
-            runToken = runToken,
-            clientOverride = torrentLocalHttpClient
-        )
     }
 
     // ──────────────────────────────────────────────────────────────────────────

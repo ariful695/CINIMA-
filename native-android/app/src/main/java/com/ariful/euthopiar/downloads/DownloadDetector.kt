@@ -85,13 +85,12 @@ object DownloadDetector {
         }
         val lower = trimmed.lowercase(Locale.US)
 
-        // 1. Scheme check
-        if (lower.startsWith("inbuilt-torrent://") || lower.startsWith("magnet:") || lower.contains("/api/torrent/stream")) {
+        if (lower.startsWith("inbuilt-torrent://") || lower.startsWith("magnet:") || lower.contains("/api/torrent/stream") || lower.endsWith(".torrent")) {
             return DetectionResult(
-                type = DownloadSourceType.TORRENT,
+                type = DownloadSourceType.UNKNOWN,
                 finalUrl = trimmed,
-                mimeType = "video/mp4",
-                containerExt = "mp4"
+                errorCode = DownloadErrorCode.UNSUPPORTED_SOURCE,
+                errorMessage = "P2P and torrent links are disabled. Use a Direct MP4, HLS (.m3u8), or DASH (.mpd) link."
             )
         }
         val scheme = lower.substringBefore("://", missingDelimiterValue = "")
@@ -103,20 +102,12 @@ object DownloadDetector {
                 errorMessage = "Live protocol (${scheme.uppercase(Locale.US)}) capture requires bundled native FFmpeg binaries. Use an HLS (.m3u8) live stream URL for in-app recording."
             )
         }
-        if (lower.startsWith("file://") && lower.contains(".torrent")) {
-            return DetectionResult(
-                type = DownloadSourceType.TORRENT,
-                finalUrl = trimmed,
-                errorCode = DownloadErrorCode.TORRENT_ERROR,
-                errorMessage = "Local .torrent files require a magnet link or HTTP URL."
-            )
-        }
         if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
             return DetectionResult(
                 type = DownloadSourceType.UNKNOWN,
                 finalUrl = trimmed,
                 errorCode = DownloadErrorCode.UNSUPPORTED_SOURCE,
-                errorMessage = "Unsupported URL scheme. Only http://, https://, and P2P links can be downloaded."
+                errorMessage = "Unsupported URL scheme. Only http:// and https:// stream links can be downloaded."
             )
         }
 
@@ -133,10 +124,10 @@ object DownloadDetector {
         }
         if (hintType == DownloadSourceType.TORRENT) {
             return DetectionResult(
-                type = DownloadSourceType.TORRENT,
+                type = DownloadSourceType.UNKNOWN,
                 finalUrl = trimmed,
-                errorCode = DownloadErrorCode.TORRENT_ERROR,
-                errorMessage = ".torrent downloads require jlibtorrent. Use a Direct MP4, HLS (.m3u8), or DASH (.mpd) URL instead."
+                errorCode = DownloadErrorCode.UNSUPPORTED_SOURCE,
+                errorMessage = "P2P/torrent files are not supported. Use a Direct MP4, HLS (.m3u8), or DASH (.mpd) link."
             )
         }
 

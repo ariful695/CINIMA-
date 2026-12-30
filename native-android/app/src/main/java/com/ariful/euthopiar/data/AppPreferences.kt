@@ -120,12 +120,14 @@ class AppPreferences(context: Context) {
             editor.apply()
         }
 
-        if (!prefs.getBoolean("migrated_nop2p_fast_direct_v1", false)) {
-            prefs.edit()
-                .putBoolean("setting_allow_p2p", false)
-                .putBoolean("migrated_nop2p_fast_direct_v1", true)
-                .apply()
-        }
+        prefs.edit()
+            .remove("setting_allow_p2p")
+            .remove("setting_p2p_enable_upload")
+            .remove("setting_p2p_hide_torrent_stats")
+            .remove("setting_p2p_torrent_profile")
+            .remove("setting_p2p_cache_size")
+            .remove("setting_auto_clear_p2p_exit")
+            .apply()
 
         if (prefs.contains("theme_accent")) {
             prefs.edit().remove("theme_accent").apply()
@@ -365,8 +367,7 @@ class AppPreferences(context: Context) {
         }
     }
 
-    fun isAllowP2pEnabled(): Boolean =
-        prefs.getBoolean("setting_allow_p2p", false)
+    fun isAllowP2pEnabled(): Boolean = false
 
     fun getPreferredQuality(): String {
         val raw = prefs.getString("preferred_quality", "720p") ?: "720p"
@@ -1259,11 +1260,6 @@ class AppPreferences(context: Context) {
             .putString("setting_player_aspect_ratio", "FIT")
             .putBoolean("setting_smart_failover", true)
             .putBoolean("setting_audio_passthrough", false)
-            .putBoolean("setting_allow_p2p", false)
-            .putBoolean("setting_p2p_enable_upload", true)
-            .putBoolean("setting_p2p_hide_torrent_stats", false)
-            .putString("setting_p2p_torrent_profile", "BALANCED")
-            .putString("setting_p2p_cache_size", "MB_512")
             .putBoolean("setting_auto_play_next", true)
             .putInt("setting_next_episode_countdown", 8)
             .putBoolean("setting_auto_skip_intro", false)

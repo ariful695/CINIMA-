@@ -78,10 +78,13 @@ object PlayerPlaybackNetworking {
         "4khdhub.lol",
         "arrowtv.net",
         "sub.vdrk.site",
-        "torrentio.strem.fun",
-        "mediafusion.elfhosted.com",
-        "comet.elfhosted.com",
-        "stremthru.13377001.xyz"
+        "hd.plavio.site",
+        "cncverse.dpdns.org",
+        "cinezo.net",
+        "cinezo.live",
+        "7clouds.live",
+        "netmirror.app",
+        "raghav-sources.freedomgamingyt-c35.workers.dev"
     )
 
     private val nativeUaPreferredHosts = ConcurrentHashMap.newKeySet<String>()

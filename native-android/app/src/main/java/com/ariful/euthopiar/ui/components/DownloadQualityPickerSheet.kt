@@ -99,13 +99,12 @@ data class DownloadQualityCandidate(
 
 fun isDownloadableHttpUrl(url: String, isP2P: Boolean = false): Boolean {
     val clean = url.trim()
-    if (clean.isBlank()) return false
+    if (clean.isBlank() || isP2P) return false
+    if (clean.startsWith("inbuilt-torrent://", true) || clean.startsWith("magnet:", true)) return false
+    if (clean.contains("/api/torrent/stream", true) || clean.substringBefore('?').endsWith(".torrent", true)) return false
     if (clean.contains("/embed", true)) return false
     if (clean.contains("youtube.com/watch", true)) return false
     if (Regex("fyvio\\.[^/]+\\.qzz\\.io|songoku\\.qzz\\.io", RegexOption.IGNORE_CASE).containsMatchIn(clean)) return false
-    if (clean.startsWith("inbuilt-torrent://", true) || clean.startsWith("magnet:", true)) return true
-    if (clean.contains("/api/torrent/stream", true)) return true
-    if (isP2P) return false
     return clean.startsWith("http://", true) || clean.startsWith("https://", true)
 }
 
@@ -184,19 +183,11 @@ fun buildCandidatesFromStreamSources(sources: List<StreamSource>): List<Download
         .distinctBy { it.url.substringBefore('#').trim() }
     if (allValid.isEmpty()) return emptyList()
     val healthyOnly = allValid.filter { src ->
-        val isP2pSrc = src.isP2P ||
-            src.url.startsWith("inbuilt-torrent://", true) ||
-            src.url.startsWith("magnet:", true) ||
-            src.url.contains("/api/torrent/stream", true)
         src.isReachable != false &&
-            (isP2pSrc || !com.ariful.euthopiar.engine.StreamAcceleratorEngine.isHostPersistentlyUnhealthy(src.url))
+            !com.ariful.euthopiar.engine.StreamAcceleratorEngine.isHostPersistentlyUnhealthy(src.url)
     }
     val valid = healthyOnly.ifEmpty { allValid }
     val ranked = valid.mapIndexed { idx, src ->
-        val isP2pSrc = src.isP2P ||
-            src.url.startsWith("inbuilt-torrent://", true) ||
-            src.url.startsWith("magnet:", true) ||
-            src.url.contains("/api/torrent/stream", true)
         val rank = inferQualityRankFromText("${src.quality} ${src.label} ${src.url}")
         val tag = when {
             rank >= 2160 -> "4K"
@@ -205,35 +196,28 @@ fun buildCandidatesFromStreamSources(sources: List<StreamSource>): List<Download
             rank >= 720 -> "720p"
             rank >= 480 -> "480p"
             rank >= 360 -> "360p"
-            else -> src.quality.ifBlank { if (isP2pSrc) "P2P" else "AUTO" }
+            else -> src.quality.ifBlank { "AUTO" }
         }
         val title = qualityLabelForRank(rank, src.quality.ifBlank { src.label.ifBlank { "Mirror ${idx + 1}" } })
-        val p2pTag = if (isP2pSrc) {
-            val s = src.seeders ?: 0
-            if (s > 0) "P2P · $s seeds" else "P2P"
-        } else {
-            null
-        }
         val detail = listOfNotNull(
             src.providerName.takeIf { it.isNotBlank() } ?: src.label.takeIf { it.isNotBlank() },
             src.audioLanguage.takeIf { it.isNotBlank() && !it.equals("Original", true) },
             src.sizeLabel?.takeIf { it.isNotBlank() },
-            p2pTag ?: src.format.uppercase().takeIf { it.isNotBlank() },
+            src.format.uppercase().takeIf { it.isNotBlank() },
             src.responseMs?.takeIf { it > 0L }?.let { "${it}ms" }
         ).joinToString(" · ")
         val isRemux = src.url.contains("remux=1", true)
         val healthPenalty = com.ariful.euthopiar.engine.StreamAcceleratorEngine.computeFastStartPenalty(src).coerceAtMost(4_000)
-        val directPriority = (if (!isP2pSrc) 1 else 0) * 10000 +
+        val directPriority = 10000 +
             (if (!isRemux) 1 else 0) * 2000 +
             (if (src.isReachable == true) 1 else 0) * 1200 +
             (if (src.isVerified) 1 else 0) * 500 +
-            (if (isP2pSrc) (src.seeders ?: 0).coerceAtMost(500) * 4 else 0) +
             rank - healthPenalty
         directPriority to DownloadQualityCandidate(
             id = "src_${idx}_${src.url.hashCode()}",
             label = title,
             qualityTag = tag,
-            detail = detail.ifBlank { if (isP2pSrc) "App Vault P2P stream" else "Direct app-vault stream" },
+            detail = detail.ifBlank { "Direct app-vault stream" },
             url = src.url.trim(),
             headers = src.headers,
             selectedVariantId = "__auto_best__",

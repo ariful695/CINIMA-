@@ -909,7 +909,7 @@ object StreamingPlaybackCacheManager {
         if (shouldDeferBackgroundWarmup()) return
         val (cleanUrl, merged) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, headers)
         if (!cleanUrl.startsWith("http", true)) return
-        if (cleanUrl.contains("/api/torrent/stream", true) || cleanUrl.startsWith("inbuilt-torrent://", true) || cleanUrl.contains("127.0.0.1:", true) || cleanUrl.contains("remux=1", true)) return
+        if (cleanUrl.contains("127.0.0.1:", true) || cleanUrl.contains("remux=1", true)) return
 
         val now = System.currentTimeMillis()
         val prev = recentPrewarms[cleanUrl]
@@ -932,33 +932,6 @@ object StreamingPlaybackCacheManager {
                     warmHttpHead(firstHop.first, safeHeaders, 16 * 1024)
                 }
             } catch (_: Throwable) {
-            }
-        }
-    }
-
-    fun prewarmTorrentAsync(torrentStreamUrl: String) {
-        if (shouldDeferBackgroundWarmup()) return
-        val cleanUrl = torrentStreamUrl.trim()
-        val isInbuilt = cleanUrl.startsWith("inbuilt-torrent://", true)
-        if (!isInbuilt && !cleanUrl.contains("infoHash=", true)) return
-        val now = System.currentTimeMillis()
-        val prev = recentPrewarms[cleanUrl]
-        if (prev != null && now - prev < PREWARM_DEDUP_MS) return
-        recentPrewarms[cleanUrl] = now
-
-        prebufferWarmExecutor.execute {
-            if (shouldDeferBackgroundWarmup()) return@execute
-            runCatching {
-                val engine = com.ariful.euthopiar.data.AvoRepository.peekTorrentEngine() ?: return@runCatching
-                val parsed = engine.parseInbuiltTorrentUrl(cleanUrl) ?: return@runCatching
-                engine.startPrepare(
-                    rawInfoHash = parsed.first,
-                    extraTrackers = parsed.third.third,
-                    fileIdxParam = parsed.second,
-                    season = parsed.third.first,
-                    episode = parsed.third.second,
-                    prebufferMb = 4
-                )
             }
         }
     }
@@ -988,7 +961,7 @@ object StreamingPlaybackCacheManager {
             runCatching {
                 val now = System.currentTimeMillis()
                 val cutoffMs = now - (retentionDays.coerceIn(1, 90) * 24L * 60L * 60L * 1000L)
-                val targetDirs = listOf("image_cache", "http_cache", "p2p_cache", "torrent_cache", "stream_cache")
+                val targetDirs = listOf("image_cache", "http_cache", "stream_cache")
                     .map { File(appCtx.cacheDir, it) }
                     .filter { it.exists() && it.isDirectory }
 
