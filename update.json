@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.422",
-  "latestVersionCode": 422,
+  "latestVersion": "1.2.424",
+  "latestVersionCode": 424,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.422-422/AVOPLAY.apk",
-  "sha256": "9ee3d5b77c541df73ee004b1c570a0d5c38d8b93b5c53f5f702730b03be7cb2c",
-  "fileSizeBytes": 67829008,
-  "releaseNotes": "• refactor(player): optimize startup performance and stream probing\n• fix(player): increase stream resolution and network timeouts\n• fix(engine): ensure QuickJs cleanup runs in NonCancellable context",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.424-424/AVOPLAY.apk",
+  "sha256": "4f4896a5bc4a23e5cfbcc3017aa7fbdf8e17ce616c0ff972d07da81727af7b23",
+  "fileSizeBytes": 67850956,
+  "releaseNotes": "• perf(player): optimize stream probing and torrent networking\n• feat(engine): integrate StreamAcceleratorEngine and optimize stream resolution\n• refactor(player): optimize startup performance and stream probing",
   "forceUpdate": false,
-  "updatedAt": "2026-12-30T07:44:50.900Z"
+  "updatedAt": "2026-12-30T08:36:40.835Z"
 }
