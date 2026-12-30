@@ -154,11 +154,17 @@ object DownloadDetector {
 
         val (cleanInputUrl, mergedHeaders) = com.ariful.euthopiar.player.PlayerPlaybackNetworking.parseUrlAndInlineHeaders(trimmed, headers)
         val safeHeaders = com.ariful.euthopiar.player.PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
+        val probeClient = client.newBuilder()
+            .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
         finalUrl = cleanInputUrl
 
         try {
             val headReq = buildRequest(cleanInputUrl, safeHeaders, isHead = true)
-            client.newCall(headReq).execute().use { res ->
+            probeClient.newCall(headReq).execute().use { res ->
                 httpCode = res.code
                 finalUrl = res.request.url.toString()
                 if (res.isSuccessful) {
@@ -193,7 +199,7 @@ object DownloadDetector {
                     .newBuilder()
                     .header("Range", "bytes=0-0")
                     .build()
-                client.newCall(rangeReq).execute().use { res ->
+                probeClient.newCall(rangeReq).execute().use { res ->
                     httpCode = res.code
                     finalUrl = res.request.url.toString()
                     if (res.code == 404) {
@@ -262,7 +268,7 @@ object DownloadDetector {
                 for ((attemptIdx, probeHeaders) in probeHeadersList.withIndex()) {
                     try {
                         val plainReq = buildRequest(finalUrl, probeHeaders, isHead = false)
-                        client.newCall(plainReq).execute().use { res ->
+                        probeClient.newCall(plainReq).execute().use { res ->
                             httpCode = res.code
                             finalUrl = res.request.url.toString()
                             if (res.code in setOf(401, 403, 404, 410, 429, 451, 452, 453, 455, 456, 458, 462, 463)) {
@@ -398,7 +404,7 @@ object DownloadDetector {
                     .newBuilder()
                     .header("Range", "bytes=0-2047")
                     .build()
-                client.newCall(sniffReq).execute().use { res ->
+                probeClient.newCall(sniffReq).execute().use { res ->
                     if (res.isSuccessful || res.code == 206) {
                         val buf = ByteArray(2048)
                         val stream = res.body?.byteStream()

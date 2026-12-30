@@ -32,6 +32,10 @@ enum class DownloadState(val label: String, val isTerminal: Boolean = false) {
     val isRunning: Boolean
         get() = this == DETECTING || this == RESOLVING ||
             this == DOWNLOADING || this == POSTPROCESSING
+
+    val isServiceActive: Boolean
+        get() = this == QUEUED || this == DETECTING || this == RESOLVING ||
+            this == DOWNLOADING || this == POSTPROCESSING
 }
 
 enum class DownloadErrorCode(val title: String, val retryable: Boolean) {

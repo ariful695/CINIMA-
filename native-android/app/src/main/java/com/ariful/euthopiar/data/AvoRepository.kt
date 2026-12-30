@@ -406,35 +406,46 @@ class AvoRepository(private val prefs: AppPreferences) {
         fun refreshAllProviderReposAsync(context: Context, force: Boolean = false) {
             val appCtx = context.applicationContext
             if (cachedAppContext == null) cachedAppContext = appCtx
-            val prefs = AppPreferences(appCtx)
-            fun enabledNuvioUrls(): List<String> {
-                val disabled = prefs.getDisabledProviderIds()
-                val custom = prefs.getCustomProviders().filter { it.kind == ProviderKind.NUVIO }
-                return (DefaultProviders.NUVIO_REPOS + custom)
-                    .filter { !disabled.contains(it.id) }
-                    .map { it.manifestUrl }
-                    .distinct()
-            }
-            val engine = nuvioEngine()
-            engine.checkAndUpdateAllReposAsync(enabledNuvioUrls(), force = force)
-            engine.startAutoUpdateLoop { enabledNuvioUrls() }
-
             val now = System.currentTimeMillis()
             if (!force && lastCsAutoUpdateMs > 0L && now - lastCsAutoUpdateMs < 15L * 60L * 1000L) return
-            lastCsAutoUpdateMs = now
+            if (!force) lastCsAutoUpdateMs = now else lastCsAutoUpdateMs = now
+
             repoAutoUpdateScope.launch {
+                if (!force) {
+                    // Let first-paint Home catalogs, UI frame rendering, and any immediate user action run uncontested first
+                    kotlinx.coroutines.delay(2_400L)
+                }
+                if (!force && com.ariful.euthopiar.player.StreamingPlaybackCacheManager.isActivePlaybackStreaming) {
+                    return@launch
+                }
+                val prefs = AppPreferences(appCtx)
+                fun enabledNuvioUrls(): List<String> {
+                    val disabled = prefs.getDisabledProviderIds()
+                    val custom = prefs.getCustomProviders().filter { it.kind == ProviderKind.NUVIO }
+                    return (DefaultProviders.NUVIO_REPOS + custom)
+                        .filter { !disabled.contains(it.id) }
+                        .map { it.manifestUrl }
+                        .distinct()
+                }
+                val engine = nuvioEngine()
+                engine.checkAndUpdateAllReposAsync(enabledNuvioUrls(), force = force)
+                engine.startAutoUpdateLoop { enabledNuvioUrls() }
+
                 runCatching {
                     val disabled = prefs.getDisabledProviderIds()
                     val customCs = prefs.getCustomProviders().filter { it.kind == ProviderKind.CLOUDSTREAM }
                     val enabledCs = (DefaultProviders.CLOUDSTREAM_REPOS + customCs)
                         .filter { !disabled.contains(it.id) }
                     val repoInstance = AvoRepository(prefs)
-                    val gate = Semaphore(4)
+                    val gate = Semaphore(3)
                     enabledCs.map { repo ->
                         async {
+                            if (!force && com.ariful.euthopiar.player.StreamingPlaybackCacheManager.isActivePlaybackStreaming) {
+                                return@async
+                            }
                             gate.withPermit {
                                 runCatching {
-                                    repoInstance.fetchCloudStreamPluginsForRepo(repo, forceRefresh = true)
+                                    repoInstance.fetchCloudStreamPluginsForRepo(repo, forceRefresh = force)
                                 }
                             }
                         }
@@ -4304,12 +4315,12 @@ class AvoRepository(private val prefs: AppPreferences) {
                     return@launch
                 }
                 val startWaitMs = System.currentTimeMillis()
-                while (!directSourceArrived.isCompleted && (System.currentTimeMillis() - startWaitMs) < 500L) {
+                while (!directSourceArrived.isCompleted && (System.currentTimeMillis() - startWaitMs) < 1_800L) {
                     if (plavioCompleted.get() && instantDone.isCompleted) break
                     kotlinx.coroutines.delay(50L)
                 }
                 if (directSourceArrived.isCompleted) {
-                    kotlinx.coroutines.delay(80L)
+                    kotlinx.coroutines.delay(120L)
                 }
                 directWaveDone.complete(Unit)
             }

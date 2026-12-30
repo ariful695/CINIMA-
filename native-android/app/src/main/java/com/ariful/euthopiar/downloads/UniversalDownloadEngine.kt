@@ -35,6 +35,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -131,6 +132,24 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         httpClient.newBuilder()
             .readTimeout(90, TimeUnit.SECONDS)
             .writeTimeout(90, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val fastProbeClient: OkHttpClient by lazy {
+        httpClient.newBuilder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .callTimeout(9, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
+
+    private val manifestHttpClient: OkHttpClient by lazy {
+        httpClient.newBuilder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(11, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .build()
     }
 
@@ -285,47 +304,50 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         if (cleanUrl.isBlank()) {
             return@withContext ProbedSourceInfo(DownloadSourceType.UNKNOWN, cleanUrl, -1L, false, emptyList(), "Invalid URL")
         }
-        val detection = runCatching { DownloadDetector.detect(httpClient, cleanUrl, cleanHeaders) }.getOrNull()
-            ?: return@withContext ProbedSourceInfo(
-                type = DownloadDetector.quickDetectHint(cleanUrl),
-                resolvedUrl = cleanUrl,
-                contentLength = -1L,
-                supportsRanges = false,
-                variants = emptyList()
-            )
-        var finalUrl = detection.finalUrl.ifBlank { cleanUrl }
-        if (detection.errorCode != null) {
-            return@withContext ProbedSourceInfo(
+        val fallbackHint = ProbedSourceInfo(
+            type = DownloadDetector.quickDetectHint(cleanUrl),
+            resolvedUrl = cleanUrl,
+            contentLength = -1L,
+            supportsRanges = false,
+            variants = emptyList()
+        )
+        withTimeoutOrNull(9_500L) {
+            val detection = runCatching { DownloadDetector.detect(fastProbeClient, cleanUrl, cleanHeaders) }.getOrNull()
+                ?: return@withTimeoutOrNull fallbackHint
+            var finalUrl = detection.finalUrl.ifBlank { cleanUrl }
+            if (detection.errorCode != null) {
+                return@withTimeoutOrNull ProbedSourceInfo(
+                    type = detection.type,
+                    resolvedUrl = finalUrl,
+                    contentLength = -1L,
+                    supportsRanges = false,
+                    variants = emptyList(),
+                    errorMessage = detection.errorMessage
+                )
+            }
+            val variants = when (detection.type) {
+                DownloadSourceType.HLS -> {
+                    val res = fetchTextWithResult(finalUrl, cleanHeaders)
+                    finalUrl = res.finalUrl.ifBlank { finalUrl }
+                    val parsed = res.body?.let { DownloadParsers.parseHlsPlaylist(it, finalUrl) }
+                    if (parsed is HlsPlaylistResult.Master) parsed.variants else emptyList()
+                }
+                DownloadSourceType.DASH -> {
+                    val res = fetchTextWithResult(finalUrl, cleanHeaders)
+                    finalUrl = res.finalUrl.ifBlank { finalUrl }
+                    val manifest = res.body?.let { DownloadParsers.parseDashManifest(it, finalUrl) }
+                    manifest?.variants.orEmpty()
+                }
+                else -> emptyList()
+            }
+            ProbedSourceInfo(
                 type = detection.type,
                 resolvedUrl = finalUrl,
-                contentLength = -1L,
-                supportsRanges = false,
-                variants = emptyList(),
-                errorMessage = detection.errorMessage
+                contentLength = detection.contentLength,
+                supportsRanges = detection.supportsRanges,
+                variants = variants
             )
-        }
-        val variants = when (detection.type) {
-            DownloadSourceType.HLS -> {
-                val res = fetchTextWithResult(finalUrl, cleanHeaders)
-                finalUrl = res.finalUrl.ifBlank { finalUrl }
-                val parsed = res.body?.let { DownloadParsers.parseHlsPlaylist(it, finalUrl) }
-                if (parsed is HlsPlaylistResult.Master) parsed.variants else emptyList()
-            }
-            DownloadSourceType.DASH -> {
-                val res = fetchTextWithResult(finalUrl, cleanHeaders)
-                finalUrl = res.finalUrl.ifBlank { finalUrl }
-                val manifest = res.body?.let { DownloadParsers.parseDashManifest(it, finalUrl) }
-                manifest?.variants.orEmpty()
-            }
-            else -> emptyList()
-        }
-        ProbedSourceInfo(
-            type = detection.type,
-            resolvedUrl = finalUrl,
-            contentLength = detection.contentLength,
-            supportsRanges = detection.supportsRanges,
-            variants = variants
-        )
+        } ?: fallbackHint
     }
 
     private fun registerThermalWatcher() {
@@ -744,7 +766,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                 (job.type == DownloadSourceType.DIRECT && job.bytesTotal <= 0L && job.chunks.isEmpty())
             if (needsDetection) {
                 putJob(job.copy(state = DownloadState.DETECTING, activeLimitReason = "Detecting protocol..."), forceEmit = true)
-                val detection = DownloadDetector.detect(httpClient, job.sourceUrl, job.headers)
+                val detection = DownloadDetector.detect(fastProbeClient, job.sourceUrl, job.headers)
                 if (!isCurrentRun(job.id, runToken)) return
                 if (detection.errorCode != null) {
                     failJob(job.id, detection.errorCode, detection.errorMessage, runToken)
@@ -841,9 +863,8 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
             return@coroutineScope
         }
 
-        // Preallocate .part file for fast sequential/random FileChannel writes
         val totalBytes = job.bytesTotal
-        val hasValidPart = partFile.exists() && partFile.length() == totalBytes && job.chunks.isNotEmpty()
+        val hasValidPart = partFile.exists() && partFile.length() in 1L..totalBytes && job.chunks.isNotEmpty()
         val chunks = CopyOnWriteArrayList<DownloadChunk>()
 
         if (hasValidPart) {
@@ -862,7 +883,6 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
 
         if (chunks.isEmpty()) {
             partFile.parentFile?.mkdirs()
-            RandomAccessFile(partFile, "rw").use { raf -> raf.setLength(totalBytes) }
             val chunkSize = chooseChunkSize(totalBytes, job.turboMode)
             var start = 0L
             var idx = 0
@@ -896,7 +916,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         val fatalError = java.util.concurrent.atomic.AtomicReference<Pair<DownloadErrorCode, String>?>(null)
 
         val maxLimit = computeMaxConnections(job.turboMode)
-        val startConns = (bestConnectionsPerHost[host] ?: if (job.turboMode) 8 else 4).coerceIn(2, maxLimit)
+        val startConns = (bestConnectionsPerHost[host] ?: if (job.turboMode) 3 else 2).coerceIn(1, maxLimit)
         val targetConns = AtomicInteger(startConns)
 
         val raf = RandomAccessFile(partFile, "rw")
@@ -1099,7 +1119,12 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                                         return@use
                                     }
                                     if (res.code == 403 || res.code == 454 || res.code == 457 || res.code == 461) {
-                                        // Some CDNs reject parallel burst Range requests with 403; throttle down to 1 stream and retry first.
+                                        // Strict CDNs reject parallel Range connections with 403; fall back cleanly to single stream before failing.
+                                        if (totalDone.get() < 512L * 1024L || (targetConns.get() <= 1 && attempts >= 1)) {
+                                            if (host.isNotBlank()) bestConnectionsPerHost[host] = 1
+                                            fallbackToSingleStream.set(true)
+                                            return@use
+                                        }
                                         val hits = rateLimitHits.incrementAndGet()
                                         if (targetConns.get() > 1 || hits <= 2) {
                                             errorCounter.incrementAndGet()
@@ -1107,19 +1132,13 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                                             if (host.isNotBlank()) bestConnectionsPerHost[host] = 1
                                             attempts++
                                             if (attempts > MAX_RETRIES_PER_PIECE) {
-                                                fatalError.compareAndSet(
-                                                    null,
-                                                    DownloadErrorCode.HTTP_4XX to "Server returned HTTP ${res.code}."
-                                                )
+                                                fallbackToSingleStream.set(true)
                                                 return@use
                                             }
                                             delay(parseRetryAfterMs(res.header("Retry-After"), attempts))
                                             return@use
                                         }
-                                        fatalError.compareAndSet(
-                                            null,
-                                            DownloadErrorCode.HTTP_4XX to "Server returned HTTP ${res.code}."
-                                        )
+                                        fallbackToSingleStream.set(true)
                                         return@use
                                     }
                                     if (res.code == 408 || res.code == 429 || res.code >= 500) {
@@ -1145,6 +1164,11 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                                     if (res.code == 416) {
                                         if (currentOffset >= currentEnd || currentOffset >= totalBytes) {
                                             finished = true
+                                            return@use
+                                        }
+                                        if (totalDone.get() < 512L * 1024L) {
+                                            if (host.isNotBlank()) bestConnectionsPerHost[host] = 1
+                                            fallbackToSingleStream.set(true)
                                             return@use
                                         }
                                         fatalError.compareAndSet(
@@ -2642,8 +2666,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
             put("User-Agent", PlayerPlaybackNetworking.DESKTOP_CHROME_USER_AGENT)
         }
         val attempts: List<Pair<OkHttpClient, Map<String, String>>> = listOf(
-            httpClient to cleanHeaders,
-            PlayerPlaybackNetworking.streamingHttpClient to cleanHeaders,
+            manifestHttpClient to cleanHeaders,
             PlayerPlaybackNetworking.streamingHttpClient to desktopHeaders,
             PlayerPlaybackNetworking.streamingHttpClient to strippedHeaders
         )
@@ -2666,7 +2689,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                 if (idx == attempts.lastIndex) break
             }
             if (idx < attempts.lastIndex) {
-                runCatching { Thread.sleep(250L * (idx + 1)) }
+                runCatching { Thread.sleep(100L) }
             }
         }
         return FetchedTextResult(null, lastCode, lastUrl)
@@ -2873,13 +2896,11 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                 updatedAt = System.currentTimeMillis()
             )
             putJob(switched, forcePersist = true, forceEmit = true)
-            scope.launch {
-                jobsLock.withLock {
-                    activeRunners.remove(jobId)
-                    activeRunTokens.remove(jobId)
-                }
-                scheduleQueue()
+            // Only remove THIS runToken so a newly scheduled backup runner isn't wiped out
+            if (runToken != 0L && activeRunTokens.remove(jobId, runToken)) {
+                activeRunners.remove(jobId)
             }
+            scheduleQueue()
             return
         }
         putJob(

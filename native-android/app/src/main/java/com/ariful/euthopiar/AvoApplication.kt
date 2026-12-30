@@ -77,7 +77,6 @@ class AvoApplication : Application(), ImageLoaderFactory {
         startupExecutor.execute {
             runCatching {
                 AvoRepository.initHttpCache(appCtx)
-                AvoRepository.refreshAllProviderReposAsync(appCtx, force = false)
             }
         }
     }
@@ -152,11 +151,11 @@ class AvoApplication : Application(), ImageLoaderFactory {
         super.onTrimMemory(level)
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             runCatching { Coil.imageLoader(applicationContext).memoryCache?.trimMemory(level) }
+            runCatching { AvoRepository.nuvioEngine().trimWarmVmsAsync() }
         }
         @Suppress("DEPRECATION")
         if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
             runCatching { Coil.imageLoader(applicationContext).memoryCache?.clear() }
-            runCatching { AvoRepository.nuvioEngine().trimWarmVmsAsync() }
         }
     }
 

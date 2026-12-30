@@ -40,6 +40,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -135,6 +136,7 @@ class InbuiltNuvioJsEngine(
         val docs: ConcurrentHashMap<Int, Document> = ConcurrentHashMap(),
         val elementsMap: ConcurrentHashMap<Int, List<Element>> = ConcurrentHashMap(),
         val sleepWaiters: ConcurrentHashMap<Int, CompletableDeferred<Boolean>> = ConcurrentHashMap(),
+        val activeCalls: CopyOnWriteArrayList<okhttp3.Call> = CopyOnWriteArrayList(),
         val nextId: AtomicInteger = AtomicInteger(1),
         val logs: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf()),
         val isDisposed: AtomicBoolean = AtomicBoolean(false)
@@ -193,8 +195,8 @@ class InbuiltNuvioJsEngine(
     // Each QuickJS C JSRuntime stays strictly bound to its single owning OS thread while keeping
     // JS_POLYFILL_BOOTSTRAP, compiled plugin AST, and plugin-internal caches (seed/cookie/domain) warm across runs.
     private val vmThreadSeq = AtomicInteger(1)
-    private val vmPoolSize = 14
-    private val maxWarmVmsPerSlot = 6
+    private val vmPoolSize = 6
+    private val maxWarmVmsPerSlot = 2
     private val slotPermits = Semaphore(vmPoolSize)
     private val vmSlots = Array(vmPoolSize) { idx -> VmSlot(idx) }
 
@@ -584,11 +586,17 @@ class InbuiltNuvioJsEngine(
                         (sid in instantScraperIds || animeScraperKeywords.containsMatchIn("${s.id} ${s.name}"))
                 }
                 .distinctBy { scraperScriptUrl(it) }
-                .take(56)
+                .take(24)
 
             priorityScripts.map { scraper ->
                 async {
+                    if (com.ariful.euthopiar.player.StreamingPlaybackCacheManager.isActivePlaybackStreaming) {
+                        return@async
+                    }
                     scriptFetchGate.withPermit {
+                        if (com.ariful.euthopiar.player.StreamingPlaybackCacheManager.isActivePlaybackStreaming) {
+                            return@withPermit
+                        }
                         runCatching {
                             fetchScriptCode(
                                 scriptUrl = scraperScriptUrl(scraper),
@@ -1042,7 +1050,7 @@ class InbuiltNuvioJsEngine(
                 }
                 val url = args.getOrNull(0)?.toString().orEmpty()
                 val optsJson = args.getOrNull(1)?.toString().orEmpty()
-                executeOkHttpFetch(url, optsJson)
+                executeOkHttpFetch(url, optsJson, state)
             }
 
             // Cancellable async timer bridge backing JS setTimeout/clearTimeout
@@ -1250,9 +1258,9 @@ class InbuiltNuvioJsEngine(
             // Host Jsoup HTML bridge for cheerio.load(html)
             quickJs.function("__native_html_parse") { args ->
                 val state = stateRef.get()
-                if (state == null || state.isDisposed.get() || state.docs.size >= 36) return@function "0"
+                if (state == null || state.isDisposed.get() || state.docs.size >= 12) return@function "0"
                 runCatching {
-                    val html = args.getOrNull(0)?.toString().orEmpty().take(1_200_000)
+                    val html = args.getOrNull(0)?.toString().orEmpty().take(650_000)
                     val docId = state.nextId.getAndIncrement()
                     state.docs[docId] = Jsoup.parse(html)
                     docId.toString()
@@ -1260,7 +1268,7 @@ class InbuiltNuvioJsEngine(
             }
             quickJs.function("__native_html_select") { args ->
                 val state = stateRef.get()
-                if (state == null || state.isDisposed.get() || state.elementsMap.size >= 8_000) return@function "[]"
+                if (state == null || state.isDisposed.get() || state.elementsMap.size >= 3_500) return@function "[]"
                 val scopeId = args.getOrNull(0)?.toString()?.toIntOrNull() ?: return@function "[]"
                 val selector = args.getOrNull(1)?.toString().orEmpty()
                 val isDoc = args.getOrNull(2)?.toString() == "1"
@@ -1276,7 +1284,7 @@ class InbuiltNuvioJsEngine(
                 }
                 val ids = JSONArray()
                 for (el in found) {
-                    if (state.elementsMap.size >= 8_000) break
+                    if (state.elementsMap.size >= 3_500) break
                     val eid = state.nextId.getAndIncrement()
                     state.elementsMap[eid] = listOf(el)
                     ids.put(eid)
@@ -1320,7 +1328,7 @@ class InbuiltNuvioJsEngine(
             }
             quickJs.function("__native_html_parent") { args ->
                 val state = stateRef.get()
-                if (state == null || state.isDisposed.get() || state.elementsMap.size >= 8_000) return@function "[]"
+                if (state == null || state.isDisposed.get() || state.elementsMap.size >= 3_500) return@function "[]"
                 val id = args.getOrNull(0)?.toString()?.toIntOrNull() ?: return@function "[]"
                 val p = state.elementsMap[id]?.firstOrNull()?.parent() ?: return@function "[]"
                 val pid = state.nextId.getAndIncrement()
@@ -1329,12 +1337,12 @@ class InbuiltNuvioJsEngine(
             }
             quickJs.function("__native_html_children") { args ->
                 val state = stateRef.get()
-                if (state == null || state.isDisposed.get() || state.elementsMap.size >= 8_000) return@function "[]"
+                if (state == null || state.isDisposed.get() || state.elementsMap.size >= 3_500) return@function "[]"
                 val id = args.getOrNull(0)?.toString()?.toIntOrNull() ?: return@function "[]"
                 val out = JSONArray()
                 val children = state.elementsMap[id]?.firstOrNull()?.children() ?: return@function "[]"
                 for (ch in children) {
-                    if (state.elementsMap.size >= 8_000) break
+                    if (state.elementsMap.size >= 3_500) break
                     val cid = state.nextId.getAndIncrement()
                     state.elementsMap[cid] = listOf(ch)
                     out.put(cid)
@@ -1343,7 +1351,7 @@ class InbuiltNuvioJsEngine(
             }
             quickJs.function("__native_html_nav") { args ->
                 val state = stateRef.get()
-                if (state == null || state.isDisposed.get() || state.elementsMap.size >= 8_000) return@function "[]"
+                if (state == null || state.isDisposed.get() || state.elementsMap.size >= 3_500) return@function "[]"
                 val id = args.getOrNull(0)?.toString()?.toIntOrNull() ?: return@function "[]"
                 val op = args.getOrNull(1)?.toString().orEmpty()
                 val sel = args.getOrNull(2)?.toString().orEmpty().trim()
@@ -1387,7 +1395,7 @@ class InbuiltNuvioJsEngine(
                 }
                 val out = JSONArray()
                 for (r in results) {
-                    if (state.elementsMap.size >= 8_000) break
+                    if (state.elementsMap.size >= 3_500) break
                     val rid = state.nextId.getAndIncrement()
                     state.elementsMap[rid] = listOf(r)
                     out.put(rid)
@@ -1490,7 +1498,10 @@ class InbuiltNuvioJsEngine(
                         })()
                     """.trimIndent()
 
-                    val result = activeVm.quickJs.evaluate<String?>(invokeJs) ?: "[]"
+                    val result = runCatching { activeVm.quickJs.evaluate<String?>(invokeJs) }.getOrElse { err ->
+                        if (err is CancellationException) throw err
+                        null
+                    } ?: "[]"
 
                     // Guard against search scrapers falling back blindly to rows[0]
                     val blindFallback = synchronized(state.logs) {
@@ -1503,6 +1514,8 @@ class InbuiltNuvioJsEngine(
                     if (blindFallback) "[]" else result
                 } finally {
                     state.isDisposed.set(true)
+                    state.activeCalls.forEach { call -> runCatching { call.cancel() } }
+                    state.activeCalls.clear()
                     state.sleepWaiters.values.forEach { it.complete(false) }
                     state.sleepWaiters.clear()
                     state.docs.clear()
@@ -1522,8 +1535,11 @@ class InbuiltNuvioJsEngine(
         }
     }
 
-    private suspend fun executeOkHttpFetch(url: String, optsJson: String): String =
+    private suspend fun executeOkHttpFetch(url: String, optsJson: String, state: VmInvocationState? = null): String =
         withContext(Dispatchers.IO) {
+            if (state?.isDisposed?.get() == true) {
+                return@withContext """{"ok":false,"status":0,"statusText":"Cancelled","url":"","headers":{},"body":""}"""
+            }
             if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) {
                 return@withContext JSONObject().apply {
                     put("ok", false); put("status", 0); put("statusText", "Invalid URL")
@@ -1567,8 +1583,11 @@ class InbuiltNuvioJsEngine(
             val maxAttempts = if (canRetry) 2 else 1
             var lastErr: Exception? = null
             for (attempt in 1..maxAttempts) {
+                if (state?.isDisposed?.get() == true) break
+                val call = client.newCall(req)
+                state?.activeCalls?.add(call)
                 try {
-                    client.newCall(req).execute().use { resp ->
+                    call.execute().use { resp ->
                         val respHeaders = JSONObject()
                         for (name in resp.headers.names()) {
                             val lower = name.lowercase(Locale.US)
@@ -1588,7 +1607,7 @@ class InbuiltNuvioJsEngine(
                         val bodyLimitBytes = when {
                             method == "HEAD" -> 0
                             hasRangeProbe || isBinaryMedia -> 4_096
-                            else -> 2_500_000
+                            else -> 2_000_000
                         }
                         val bodyStr = if (bodyLimitBytes <= 0) {
                             ""
@@ -1598,7 +1617,7 @@ class InbuiltNuvioJsEngine(
                                 val out = java.io.ByteArrayOutputStream(minOf(bodyLimitBytes, 8192))
                                 val buf = ByteArray(4096)
                                 var remaining = bodyLimitBytes
-                                while (remaining > 0) {
+                                while (remaining > 0 && state?.isDisposed?.get() != true) {
                                     val n = src.read(buf, 0, minOf(buf.size, remaining))
                                     if (n == -1) break
                                     out.write(buf, 0, n)
@@ -1622,10 +1641,12 @@ class InbuiltNuvioJsEngine(
                         e is java.io.InterruptedIOException ||
                         e is java.net.SocketException ||
                         e is java.net.ConnectException
-                    if (attempt < maxAttempts && isRetryableTimeout) {
+                    if (attempt < maxAttempts && isRetryableTimeout && state?.isDisposed?.get() != true) {
                         kotlinx.coroutines.delay(120L)
                         continue
                     }
+                } finally {
+                    state?.activeCalls?.remove(call)
                 }
             }
             JSONObject().apply {

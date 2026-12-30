@@ -247,37 +247,11 @@ fun HomeScreen(
 
     LaunchedEffect(Unit) {
         coroutineScope {
-            // Priority anime feeds first
+            // Wave 1: Hero & primary above-the-fold rows load first for fast time-to-first-frame
             launch {
                 val data = repository.getCrunchyrollAnimeSeries()
                 if (data.isNotEmpty()) {
                     crunchyrollAnime = data
-                    isLoading = false
-                    launch {
-                        data.take(6).map { item ->
-                            async {
-                                val urls = repository.getMediaLogoUrls(
-                                    id = item.id,
-                                    mediaType = item.mediaType,
-                                    imdbId = item.imdbId,
-                                    originalLanguage = item.originalLanguage
-                                )
-                                urls.firstOrNull()?.let { primary ->
-                                    context.imageLoader.enqueue(ImageRequest.Builder(context).data(primary).build())
-                                }
-                            }
-                        }.awaitAll()
-                    }
-                }
-            }
-            launch {
-                val data = repository.getCrunchyrollAnimeMovies()
-                if (data.isNotEmpty()) crunchyrollMovies = data
-            }
-            launch {
-                val data = repository.getTrendingAnimeToday()
-                if (data.isNotEmpty()) {
-                    trendingAnime = data
                     isLoading = false
                     launch {
                         data.take(4).map { item ->
@@ -297,28 +271,34 @@ fun HomeScreen(
                 }
             }
             launch {
-                val data = repository.getTopRatedAnime()
+                val data = repository.getTrendingAnimeToday()
                 if (data.isNotEmpty()) {
-                    topRatedAnime = data
+                    trendingAnime = data
                     isLoading = false
+                    launch {
+                        data.take(3).map { item ->
+                            async {
+                                val urls = repository.getMediaLogoUrls(
+                                    id = item.id,
+                                    mediaType = item.mediaType,
+                                    imdbId = item.imdbId,
+                                    originalLanguage = item.originalLanguage
+                                )
+                                urls.firstOrNull()?.let { primary ->
+                                    context.imageLoader.enqueue(ImageRequest.Builder(context).data(primary).build())
+                                }
+                            }
+                        }.awaitAll()
+                    }
                 }
             }
-            launch {
-                val data = repository.getPopularAnimeMovies()
-                if (data.isNotEmpty()) animeMovies = data
-            }
-            launch {
-                val data = repository.getAiringAnime()
-                if (data.isNotEmpty()) airingAnime = data
-            }
-            // Global movies, shows & streaming platforms
             launch {
                 val data = repository.getTrendingToday()
                 if (data.isNotEmpty()) {
                     trendingToday = data
                     isLoading = false
                     launch {
-                        data.take(6).map { item ->
+                        data.take(3).map { item ->
                             async {
                                 val urls = repository.getMediaLogoUrls(
                                     id = item.id,
@@ -348,6 +328,28 @@ fun HomeScreen(
                     isLoading = false
                 }
             }
+
+            // Wave 2: Secondary anime, OTT platform, and regional shelves staggered briefly
+            kotlinx.coroutines.delay(160L)
+            launch {
+                val data = repository.getCrunchyrollAnimeMovies()
+                if (data.isNotEmpty()) crunchyrollMovies = data
+            }
+            launch {
+                val data = repository.getTopRatedAnime()
+                if (data.isNotEmpty()) {
+                    topRatedAnime = data
+                    isLoading = false
+                }
+            }
+            launch {
+                val data = repository.getPopularAnimeMovies()
+                if (data.isNotEmpty()) animeMovies = data
+            }
+            launch {
+                val data = repository.getAiringAnime()
+                if (data.isNotEmpty()) airingAnime = data
+            }
             launch {
                 val data = repository.getTopRatedMovies()
                 if (data.isNotEmpty()) {
@@ -365,21 +367,6 @@ fun HomeScreen(
                 if (data.isNotEmpty()) {
                     netflixCatalog = data
                     isLoading = false
-                    launch {
-                        data.take(4).map { item ->
-                            async {
-                                val urls = repository.getMediaLogoUrls(
-                                    id = item.id,
-                                    mediaType = item.mediaType,
-                                    imdbId = item.imdbId,
-                                    originalLanguage = item.originalLanguage
-                                )
-                                urls.firstOrNull()?.let { primary ->
-                                    context.imageLoader.enqueue(ImageRequest.Builder(context).data(primary).build())
-                                }
-                            }
-                        }.awaitAll()
-                    }
                 }
             }
             launch {

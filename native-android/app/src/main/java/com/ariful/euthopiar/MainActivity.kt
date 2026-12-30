@@ -208,14 +208,6 @@ class MainActivity : ComponentActivity() {
         com.ariful.euthopiar.player.PlayerPlaybackNetworking.configureDohProvider(
             prefs.getSettingString("doh_provider", "CLOUDFLARE")
         )
-        com.ariful.euthopiar.player.StreamingPlaybackCacheManager.runMaintenanceCleanup(
-            context = applicationContext,
-            autoCleanup = prefs.getSettingBoolean("auto_cache_cleanup", true),
-            retentionDays = prefs.getSettingInt("cache_retention_days", 7),
-            maxCacheLimitMb = prefs.getSettingInt("max_cache_limit_mb", 1024)
-        )
-        com.ariful.euthopiar.player.StreamingPlaybackCacheManager.warmCacheAsync(applicationContext)
-        AvoRepository.initHttpCache(applicationContext)
         repository = AvoRepository(prefs)
         musicController = MusicPlayerController(this, repository, prefs)
         updateManager = UpdateManager(this)
@@ -438,12 +430,14 @@ private fun AvoPlayNativeApp(
                     } else {
                         "Verifying downloadable mirror..."
                     }
-                    val probed = downloadEngine.probeSourceForQualityPicker(probeTarget.url, probeTarget.headers)
-                    if (probed.errorMessage != null && streamCandidates.size > 1) {
+                    val probed = kotlinx.coroutines.withTimeoutOrNull(6_000L) {
+                        downloadEngine.probeSourceForQualityPicker(probeTarget.url, probeTarget.headers)
+                    }
+                    if (probed != null && probed.errorMessage != null && streamCandidates.size > 1) {
                         accumulatedSources.remove(probeTarget.url.substringBefore('#').trim())
                         val cleaned = buildCandidatesFromStreamSources(accumulatedSources.values.toList())
                         if (cleaned.isNotEmpty()) downloadPickerCandidates = cleaned
-                    } else if (probed.variants.isNotEmpty()) {
+                    } else if (probed != null && probed.variants.isNotEmpty()) {
                         expandedParentUrl = probeTarget.url
                         expandedVariants = buildCandidatesFromVariants(
                             baseUrl = probed.resolvedUrl.ifBlank { probeTarget.url },
@@ -452,7 +446,7 @@ private fun AvoPlayNativeApp(
                             sourceLabel = probeTarget.detail.substringBefore(" · ")
                         )
                         downloadPickerCandidates = expandedVariants + streamCandidates.filter { it.url != probeTarget.url }
-                    } else if (probed.contentLength > 0L) {
+                    } else if (probed != null && probed.contentLength > 0L) {
                         downloadPickerCandidates = downloadPickerCandidates.map { c ->
                             if (c.url == probeTarget.url) c.copy(sizeBytes = probed.contentLength) else c
                         }
@@ -488,7 +482,7 @@ private fun AvoPlayNativeApp(
 
     // Brief branded launch cover while the first screen initializes.
     LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(4200L)
+        kotlinx.coroutines.delay(1_150L)
         showLaunchSplash = false
     }
 

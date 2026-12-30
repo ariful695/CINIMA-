@@ -48,21 +48,23 @@ class DownloadForegroundService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var observerJob: Job? = null
+    private var stopGraceJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var lastNotifyAtMs = 0L
+    private var isForegroundPromoted = false
 
     override fun onCreate() {
         super.onCreate()
         createChannel()
         acquireLocks()
-        val promoted = promoteForeground(buildNotification("Preparing app vault download...", 0, true, 0L, 0))
-        if (!promoted) {
+        isForegroundPromoted = promoteForeground(buildNotification("Preparing app vault download...", 0, true, 0L, 0))
+        if (isForegroundPromoted) {
+            observeEngine()
+        } else {
             releaseLocks()
             runCatching { stopSelf() }
-            return
         }
-        observeEngine()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -70,6 +72,17 @@ class DownloadForegroundService : Service() {
         when (intent?.action) {
             ACTION_PAUSE_ALL -> engine.pauseAllActive()
             ACTION_RESUME_ALL -> engine.resumeAllPaused()
+        }
+        if (!isForegroundPromoted) {
+            isForegroundPromoted = promoteForeground(buildNotification("Preparing app vault download...", 0, true, 0L, 0))
+            if (isForegroundPromoted) {
+                acquireLocks()
+                observeEngine()
+            } else {
+                releaseLocks()
+                runCatching { stopSelfResult(startId) }
+                return START_NOT_STICKY
+            }
         }
         return START_NOT_STICKY
     }
@@ -79,13 +92,26 @@ class DownloadForegroundService : Service() {
         observerJob?.cancel()
         observerJob = scope.launch {
             engine.jobs.collectLatest { list ->
-                val running = list.filter { it.state.isRunning }
-                if (running.isEmpty()) {
-                    releaseLocks()
-                    runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
-                    runCatching { stopSelf() }
+                val activeJobs = list.filter { it.state.isServiceActive }
+                if (activeJobs.isEmpty()) {
+                    // Brief startup/transition grace so QUEUED -> DETECTING or backup switch doesn't tear down the FGS mid-launch
+                    if (stopGraceJob?.isActive != true) {
+                        stopGraceJob = scope.launch {
+                            kotlinx.coroutines.delay(1_200L)
+                            if (engine.jobs.value.none { it.state.isServiceActive }) {
+                                releaseLocks()
+                                isForegroundPromoted = false
+                                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                                runCatching { stopSelf() }
+                            }
+                        }
+                    }
                     return@collectLatest
                 }
+                stopGraceJob?.cancel()
+                stopGraceJob = null
+
+                val running = activeJobs.filter { it.state.isRunning }.ifEmpty { activeJobs }
                 val now = System.currentTimeMillis()
                 if (now - lastNotifyAtMs < 950L) return@collectLatest
                 lastNotifyAtMs = now

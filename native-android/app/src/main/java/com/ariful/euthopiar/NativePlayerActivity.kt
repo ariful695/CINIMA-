@@ -1037,7 +1037,7 @@ class NativePlayerActivity : AppCompatActivity() {
             beginProviderDiscovery()
         } else {
             initPlayer()
-            if (!isLive && !isOfflinePlayback && mediaId > 0 && !skipBgDiscovery && fallbackUrls.size < 4 && liveMirrorDiscoveryJob?.isActive != true) {
+            if (!isLive && !isOfflinePlayback && mediaId > 0 && !skipBgDiscovery && fallbackUrls.isEmpty() && liveMirrorDiscoveryJob?.isActive != true) {
                 startBackgroundMirrorDiscovery()
             }
         }
@@ -1084,6 +1084,7 @@ class NativePlayerActivity : AppCompatActivity() {
             initialTimeSec = startPosMs / 1000L
         )
         val preferredQuality = intent.getStringExtra("EXTRA_PREFERRED_QUALITY") ?: prefs.getPreferredQuality()
+        StreamingPlaybackCacheManager.setActivePlaybackStreaming(true)
         providerDiscoveryJob = lifecycleScope.launch {
             val selection = try {
                 withContext(Dispatchers.IO) {
@@ -1101,6 +1102,7 @@ class NativePlayerActivity : AppCompatActivity() {
             }
             if (isFinishing || isDestroyed) return@launch
             if (selection == null) {
+                StreamingPlaybackCacheManager.setActivePlaybackStreaming(false)
                 uiProviderDiscovery = false
                 showPlaybackError("No playable stream was found for this title. Tap Retry or choose another server.")
                 return@launch

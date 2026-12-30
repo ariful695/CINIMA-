@@ -668,7 +668,7 @@ private suspend fun probeTopAutoplayCandidates(
             !src.url.startsWith("stremio-lazy://", ignoreCase = true) &&
             src.url.startsWith("http", ignoreCase = true) &&
             src.isReachable == null
-    }.take(8)
+    }.take(10)
     if (targets.isEmpty()) return@coroutineScope candidates
 
     val topTargetIdx = targets.first().index
@@ -744,10 +744,10 @@ private suspend fun probeTopAutoplayCandidates(
             } catch (c: CancellationException) {
                 throw c
             } catch (_: Throwable) {
-                src.copy(isReachable = null)
+                src.copy(isReachable = false)
             }
             completed[idx] = updated
-            // Fast-winner exit: complete immediately on fast non-MKV candidate or after a brief 140ms tie-break once ANY reachable direct candidate responds
+            // Fast-winner exit: complete immediately on fast non-MKV candidate or after a brief 100ms tie-break once ANY reachable direct candidate responds
             val isFastDirectNonMkv = updated.isReachable == true &&
                 autoplayTier(updated) <= 1 &&
                 autoplayFormatPriority(updated) <= 1 &&
@@ -761,14 +761,14 @@ private suspend fun probeTopAutoplayCandidates(
                 firstWinner.complete(Unit)
             } else if (updated.isReachable == true && firstReachableGraceStarted.compareAndSet(false, true)) {
                 launch {
-                    kotlinx.coroutines.delay(75L)
+                    kotlinx.coroutines.delay(95L)
                     firstWinner.complete(Unit)
                 }
             }
         }
     }
 
-    withTimeoutOrNull(2_400L) {
+    withTimeoutOrNull(2_600L) {
         firstWinner.await()
     }
     jobs.forEach { it.cancel() }
@@ -833,17 +833,17 @@ private suspend fun resolveBestAutoplayStreamUncached(
                         !probeCache.containsKey(key) && probeInFlight.add(key)
                     }
                 if (unprobedDirect.isNotEmpty()) {
-                    val rankedUnprobed = rankAutoplaySources(unprobedDirect, preferHindi = false, preferredQuality = "Auto")
+                    val rankedUnprobed = rankAutoplaySources(unprobedDirect, preferHindi = false, preferredQuality = preferredQuality)
                     val diverseBatch = buildList {
                         val seenProviders = HashSet<String>()
                         rankedUnprobed.forEach { cand ->
-                            if (size < 8 && seenProviders.add(cand.providerName.lowercase())) add(cand)
+                            if (size < 10 && seenProviders.add(cand.providerName.lowercase())) add(cand)
                         }
                         rankedUnprobed.forEach { cand ->
-                            if (size < 8 && none { it.url == cand.url }) add(cand)
+                            if (size < 10 && none { it.url == cand.url }) add(cand)
                         }
                     }
-                    // Release unpicked URLs so a later batch can probe them if needed
+                    // Release unpicked URLs so a later batch or second-chance pass can probe them if needed
                     unprobedDirect.forEach { cand ->
                         if (diverseBatch.none { it.url == cand.url }) {
                             probeInFlight.remove(cand.url.trim())
@@ -852,7 +852,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
                     val pJob = launch(Dispatchers.IO) {
                         val probedBatch = probeTopAutoplayCandidates(
                             diverseBatch,
-                            preferredQuality = "Auto",
+                            preferredQuality = preferredQuality,
                             isMovieTarget = isMovie,
                             isAnimeTarget = isAnimeTarget
                         )
@@ -865,7 +865,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
                         }
                         val liveNow = probedBatch.filter { it.isReachable == true }
                         if (liveNow.isNotEmpty()) {
-                            rankAutoplaySources(liveNow, preferHindi = false, preferredQuality = "Auto")
+                            rankAutoplaySources(liveNow, preferHindi = false, preferredQuality = preferredQuality)
                                 .firstOrNull()?.let { bestNow -> winnerSignal.complete(bestNow) }
                         }
                     }
@@ -908,10 +908,35 @@ private suspend fun resolveBestAutoplayStreamUncached(
         synchronized(probeJobs) { probeJobs.forEach { it.cancel() } }
     }
 
-    val realDirectAll = latest.sources
+    var realDirectAll = latest.sources
         .filter(::isRealDirectHttp)
         .distinctBy { it.url.trim().lowercase() }
         .map { probeCache[it.url.trim()] ?: it }
+
+    if (verifiedWinner == null && realDirectAll.any { it.isReachable == null } && realDirectAll.none { it.isReachable == true }) {
+        val remainingUnprobed = rankAutoplaySources(
+            realDirectAll.filter { it.isReachable == null },
+            preferHindi = false,
+            preferredQuality = preferredQuality
+        ).take(8)
+        if (remainingUnprobed.isNotEmpty()) {
+            val secondChance = withTimeoutOrNull(2_400L) {
+                probeTopAutoplayCandidates(
+                    candidates = remainingUnprobed,
+                    preferredQuality = preferredQuality,
+                    isMovieTarget = isMovie,
+                    isAnimeTarget = isAnimeTarget
+                )
+            }.orEmpty()
+            secondChance.forEach { p ->
+                if (p.isReachable != null) probeCache[p.url.trim()] = p
+            }
+            realDirectAll = latest.sources
+                .filter(::isRealDirectHttp)
+                .distinctBy { it.url.trim().lowercase() }
+                .map { probeCache[it.url.trim()] ?: it }
+        }
+    }
 
     val nonP2pFallbackPool = latest.sources
         .filter {
@@ -937,9 +962,9 @@ private suspend fun resolveBestAutoplayStreamUncached(
     }
     if (candidatePool.isEmpty()) return@coroutineScope null
 
-    val ordered = rankAutoplaySources(candidatePool, preferHindi = false, preferredQuality = "Auto")
+    val ordered = rankAutoplaySources(candidatePool, preferHindi = false, preferredQuality = preferredQuality)
         .filter { it.isReachable != false }
-        .ifEmpty { rankAutoplaySources(candidatePool, preferHindi = false, preferredQuality = "Auto") }
+        .ifEmpty { rankAutoplaySources(candidatePool, preferHindi = false, preferredQuality = preferredQuality) }
 
     val selected = verifiedWinner
         ?: ordered.firstOrNull { it.isReachable == true }
