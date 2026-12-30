@@ -907,7 +907,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
             // launch the best direct link immediately instead of stalling until deep/P2P waves time out.
             val watcherC = launch {
                 firstDirectArrived.await()
-                kotlinx.coroutines.delay(2_400L)
+                kotlinx.coroutines.delay(1_150L)
                 if (!winnerSignal.isCompleted) {
                     val directReady = latest.sources
                         .filter(::isRealDirectHttp)

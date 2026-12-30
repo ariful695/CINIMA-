@@ -261,7 +261,6 @@ class InbuiltTorrentStreamEngine(context: Context) {
                 setInteger(settings_pack.int_types.connections_limit.swigValue(), 450)
                 setInteger(settings_pack.int_types.connection_speed.swigValue(), 250)
                 setInteger(settings_pack.int_types.torrent_connect_boost.swigValue(), 150)
-                setInteger(settings_pack.int_types.half_open_limit.swigValue(), 100)
                 setInteger(settings_pack.int_types.peer_connect_timeout.swigValue(), 8)
                 setInteger(settings_pack.int_types.request_timeout.swigValue(), 10)
                 setInteger(settings_pack.int_types.max_peerlist_size.swigValue(), 8000)

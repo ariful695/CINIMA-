@@ -7335,9 +7335,9 @@ class NativePlayerActivity : AppCompatActivity() {
         val probeTargets = candidates.take(10)
         val probeTail = candidates.drop(10)
         val fastProbeClient = PlayerPlaybackNetworking.probeHttpClient.newBuilder()
-            .connectTimeout(2_000, TimeUnit.MILLISECONDS)
-            .readTimeout(2_400, TimeUnit.MILLISECONDS)
-            .callTimeout(3_000, TimeUnit.MILLISECONDS)
+            .connectTimeout(1_300, TimeUnit.MILLISECONDS)
+            .readTimeout(1_500, TimeUnit.MILLISECONDS)
+            .callTimeout(1_700, TimeUnit.MILLISECONDS)
             .build()
         lifecycleScope.launch(Dispatchers.IO) {
             val results = java.util.concurrent.ConcurrentHashMap<Int, Triple<Pair<String, Bundle>, Long, Boolean>>()
@@ -7363,7 +7363,7 @@ class NativePlayerActivity : AppCompatActivity() {
                                 val requestBuilder = Request.Builder().url(cleanUrl).get()
                                     .header("X-Avo-Probe", "1")
                                 if (!cleanUrl.contains(".m3u8", true)) {
-                                    requestBuilder.header("Range", "bytes=0-4095")
+                                    requestBuilder.header("Range", "bytes=0-2047")
                                 }
                                 safeHeaders.forEach { (k, v) -> requestBuilder.header(k, v) }
                                 fastProbeClient.newCall(requestBuilder.build()).execute().use { response ->
@@ -7371,7 +7371,7 @@ class NativePlayerActivity : AppCompatActivity() {
                                         val ct = response.header("Content-Type").orEmpty().lowercase()
                                         val peekStr = try {
                                             val stream = response.body?.byteStream()
-                                            val buf = ByteArray(4096)
+                                            val buf = ByteArray(2048)
                                             val read = stream?.read(buf) ?: 0
                                             if (read > 0) String(buf, 0, read, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n') else ""
                                         } catch (_: Exception) {
