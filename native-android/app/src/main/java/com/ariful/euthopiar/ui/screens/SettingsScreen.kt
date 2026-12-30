@@ -450,6 +450,9 @@ fun SettingsScreen(
     var seekSeconds by remember { mutableIntStateOf(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60)) }
     var autoPlayNext by remember { mutableStateOf(prefs.getSettingBoolean("auto_play_next", true)) }
     var autoDownloadNextEp by remember { mutableStateOf(prefs.getSettingBoolean("auto_download_next_ep", true)) }
+    var autoDeleteWatchedDownloads by remember { mutableStateOf(prefs.getSettingBoolean("auto_delete_watched_downloads", true)) }
+    var showServerHealthPanel by remember { mutableStateOf(false) }
+    var serverHealthRows by remember { mutableStateOf(com.ariful.euthopiar.engine.StreamAcceleratorEngine.getTrackedHostHealthList()) }
     var nextEpisodeCountdown by remember { mutableIntStateOf(prefs.getSettingInt("next_episode_countdown", 8).coerceIn(3, 15)) }
     var autoSkipIntro by remember { mutableStateOf(prefs.getSettingBoolean("auto_skip_intro", false)) }
     var introDurationSec by remember { mutableIntStateOf(prefs.getSettingInt("intro_duration_sec", 85).coerceIn(15, 240)) }
@@ -603,6 +606,8 @@ fun SettingsScreen(
                 p2pCacheSize = prefs.getSettingString("p2p_cache_size", "MB_512")
                 autoPlayNext = prefs.getSettingBoolean("auto_play_next", true)
                 autoDownloadNextEp = prefs.getSettingBoolean("auto_download_next_ep", true)
+                autoDeleteWatchedDownloads = prefs.getSettingBoolean("auto_delete_watched_downloads", true)
+                serverHealthRows = com.ariful.euthopiar.engine.StreamAcceleratorEngine.getTrackedHostHealthList()
                 autoSkipIntro = prefs.getSettingBoolean("auto_skip_intro", false)
                 seekSeconds = prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60)
                 subtitleSize = prefs.getSettingInt("subtitle_size", 18).coerceIn(12, 32)
@@ -1217,6 +1222,126 @@ fun SettingsScreen(
                                 smartFailover = it; prefs.setSettingBoolean("smart_failover", it)
                             }
                             EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
+                            val blockedHostsCount = serverHealthRows.count { it.isBlocked }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        serverHealthRows = com.ariful.euthopiar.engine.StreamAcceleratorEngine.getTrackedHostHealthList()
+                                        showServerHealthPanel = !showServerHealthPanel
+                                    }
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("Blocked & slow servers", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = if (blockedHostsCount > 0) {
+                                            "$blockedHostsCount blocked · ${serverHealthRows.size} tracked hosts"
+                                        } else {
+                                            "${serverHealthRows.size} tracked hosts · all healthy"
+                                        },
+                                        color = if (blockedHostsCount > 0) Color(0xFFFCA5A5) else Color.White.copy(alpha = 0.62f),
+                                        fontSize = 11.5.sp
+                                    )
+                                }
+                                Text(
+                                    text = if (showServerHealthPanel) "Hide" else "Manage",
+                                    color = accent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            AnimatedVisibility(visible = showServerHealthPanel, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                                    if (serverHealthRows.isEmpty()) {
+                                        Text(
+                                            text = "No blocked or tracked servers yet. Play a few streams to build live health data.",
+                                            color = Color.White.copy(alpha = 0.56f),
+                                            fontSize = 11.5.sp
+                                        )
+                                    } else {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text("Tap Unblock to retry a host right away", color = Color.White.copy(alpha = 0.56f), fontSize = 11.sp)
+                                            Text(
+                                                text = "Reset All",
+                                                color = Color(0xFFFCA5A5),
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(Color(0x2AEF4444))
+                                                    .clickable {
+                                                        com.ariful.euthopiar.engine.StreamAcceleratorEngine.clearAllHostHealth()
+                                                        serverHealthRows = emptyList()
+                                                    }
+                                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                        serverHealthRows.take(20).forEach { row ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(if (row.isBlocked) Color(0x22EF4444) else Color.White.copy(alpha = 0.05f))
+                                                    .border(
+                                                        1.dp,
+                                                        if (row.isBlocked) Color(0x55EF4444) else Color.White.copy(alpha = 0.08f),
+                                                        RoundedCornerShape(10.dp)
+                                                    )
+                                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(
+                                                        text = row.host,
+                                                        color = Color.White,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    val meta = buildString {
+                                                        if (row.isBlocked) {
+                                                            append(if (row.cooldownRemainingSec > 0L) "Blocked (${row.cooldownRemainingSec}s)" else "Persistently dead")
+                                                        } else {
+                                                            append("Healthy")
+                                                        }
+                                                        append(" · ${row.successes} ok / ${row.failures} fail")
+                                                        if (row.ewmaLatencyMs > 0L) append(" · ${row.ewmaLatencyMs}ms")
+                                                    }
+                                                    Text(
+                                                        text = meta,
+                                                        color = if (row.isBlocked) Color(0xFFFECACA) else Color.White.copy(alpha = 0.58f),
+                                                        fontSize = 10.5.sp
+                                                    )
+                                                }
+                                                Text(
+                                                    text = if (row.isBlocked) "Unblock" else "Clear",
+                                                    color = accent,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(Color.White.copy(alpha = 0.08f))
+                                                        .clickable {
+                                                            com.ariful.euthopiar.engine.StreamAcceleratorEngine.resetHostHealth(row.host)
+                                                            serverHealthRows = com.ariful.euthopiar.engine.StreamAcceleratorEngine.getTrackedHostHealthList()
+                                                        }
+                                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
                             EuthopiarSwitchRow("Audio passthrough", "Send Dolby & DTS audio directly to receivers", audioPassthrough, accent) {
                                 audioPassthrough = it; prefs.setSettingBoolean("audio_passthrough", it)
                             }
@@ -1284,6 +1409,10 @@ fun SettingsScreen(
                             EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
                             EuthopiarSwitchRow("Auto-download next episode", "Silently saves the next episode while watching for instant offline play", autoDownloadNextEp, accent) {
                                 autoDownloadNextEp = it; prefs.setSettingBoolean("auto_download_next_ep", it)
+                            }
+                            EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
+                            EuthopiarSwitchRow("Auto-delete watched episodes", "Removes completed offline episodes after watching 92%+", autoDeleteWatchedDownloads, accent) {
+                                autoDeleteWatchedDownloads = it; prefs.setSettingBoolean("auto_delete_watched_downloads", it)
                             }
                             EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
                             EuthopiarSwitchRow("Auto-skip intro", "Shows/skips opening sequence on supported episodes", autoSkipIntro, accent) {

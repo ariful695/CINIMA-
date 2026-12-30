@@ -180,6 +180,80 @@ object StreamAcceleratorEngine {
         return total >= 4 && snap.successes == 0
     }
 
+    data class HostHealthRow(
+        val host: String,
+        val ewmaLatencyMs: Long,
+        val successes: Int,
+        val failures: Int,
+        val consecutiveFailures: Int,
+        val cooldownRemainingSec: Long,
+        val isBlocked: Boolean,
+        val lastUpdatedMs: Long
+    )
+
+    fun getTrackedHostHealthList(nowMs: Long = System.currentTimeMillis()): List<HostHealthRow> {
+        return hostHealth.entries.map { (host, snap) ->
+            val remSec = ((snap.cooldownUntilMs - nowMs).coerceAtLeast(0L) + 999L) / 1000L
+            val total = snap.successes + snap.failures
+            val blocked = snap.cooldownUntilMs > nowMs || (total >= 4 && snap.successes == 0)
+            HostHealthRow(
+                host = host,
+                ewmaLatencyMs = snap.ewmaLatencyMs,
+                successes = snap.successes,
+                failures = snap.failures,
+                consecutiveFailures = snap.consecutiveFailures,
+                cooldownRemainingSec = remSec,
+                isBlocked = blocked,
+                lastUpdatedMs = snap.lastUpdatedMs
+            )
+        }.sortedWith(
+            compareByDescending<HostHealthRow> { it.isBlocked }
+                .thenByDescending { it.cooldownRemainingSec }
+                .thenByDescending { it.failures }
+                .thenByDescending { it.lastUpdatedMs }
+        )
+    }
+
+    fun resetHostHealth(host: String) {
+        val clean = host.trim().lowercase(Locale.US)
+        if (clean.isBlank()) return
+        hostHealth.remove(clean)
+        persistHostHealthNowAsync()
+    }
+
+    fun clearAllHostHealth() {
+        hostHealth.clear()
+        redirectCache.clear()
+        recentPrewarms.clear()
+        runCatching { prefs?.edit()?.remove(PREFS_KEY_HOSTS)?.apply() }
+    }
+
+    private fun persistHostHealthNowAsync() {
+        val p = prefs ?: return
+        workerPool.execute {
+            runCatching {
+                val out = JSONObject()
+                hostHealth.entries
+                    .sortedByDescending { it.value.lastUpdatedMs }
+                    .take(MAX_PERSISTED_HOSTS)
+                    .forEach { (host, snap) ->
+                        out.put(
+                            host,
+                            JSONObject().apply {
+                                put("ewma", snap.ewmaLatencyMs)
+                                put("ok", snap.successes)
+                                put("fail", snap.failures)
+                                put("streak", snap.consecutiveFailures)
+                                put("cool", snap.cooldownUntilMs)
+                                put("ts", snap.lastUpdatedMs)
+                            }
+                        )
+                    }
+                p.edit().putString(PREFS_KEY_HOSTS, out.toString()).apply()
+            }
+        }
+    }
+
     /**
      * Returns a sortable rank for addon/host scheduling (lower = faster & healthier).
      * Cooling-down hosts drop behind healthy ones instead of stalling Wave 0.

@@ -633,6 +633,20 @@ class NativePlayerActivity : AppCompatActivity() {
             }
             // If this provider already played frames cleanly (or is the local inbuilt torrent server), reconnect in-place before switching
             val isLocalTorrent = activeUrl.contains("127.0.0.1:", true)
+            val hasBackup = currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)
+            if (isLive && hasBackup) {
+                // Live TV: switch immediately to a healthy backup mirror on stall instead of hanging on a dead stream
+                com.ariful.euthopiar.engine.StreamAcceleratorEngine.recordPlaybackOutcome(activeUrl, success = false)
+                advanceToNextFallbackOrError("Live stream stalled · switching backup")
+                return@Runnable
+            }
+            if (isLive && !hasBackup && inPlaceReconnectCount < 2) {
+                inPlaceReconnectCount++
+                uiFailoverMsg = "Reconnecting live stream…"
+                uiHandler.removeCallbacks(failoverDismissRunnable ?: Runnable {})
+                startPlaybackUrl(activeUrl)
+                return@Runnable
+            }
             if (!isLive && (hasPlayedCurrentServer || isLocalTorrent) && inPlaceReconnectCount < 2) {
                 inPlaceReconnectCount++
                 if (activeUrl.contains("remux=1", true) && preserved >= 1_500L && performServerRemuxSeek(preserved)) {
@@ -641,7 +655,6 @@ class NativePlayerActivity : AppCompatActivity() {
                 startPlaybackUrl(activeUrl)
                 return@Runnable
             }
-            val hasBackup = currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)
             if (!hasBackup && !proxyRelayAttempted && tryProxyRelayForCurrentServer("Buffering timed out")) return@Runnable
             if (hasBackup) {
                 advanceToNextFallbackOrError("This stream did not respond in time")
@@ -2960,9 +2973,9 @@ class NativePlayerActivity : AppCompatActivity() {
                             val dy = ch.position.y - downPos.y
                             val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
                             if (dist > touchSlop) {
-                                val edgeMarginPx = 32.dp.toPx()
+                                val edgeMarginPx = 24.dp.toPx()
                                 val nearEdge = downPos.x < edgeMarginPx || downPos.x > (size.width - edgeMarginPx)
-                                if (!inControlBarZone && !nearEdge && abs(dx) > abs(dy) * 1.35f && !isLive && effectiveSeekDurationMs() > 0L) {
+                                if (!inControlBarZone && !nearEdge && abs(dx) > abs(dy) * 1.2f && !isLive && effectiveSeekDurationMs() > 0L) {
                                     pendingSingleTapJob?.cancel()
                                     pendingSingleTapJob = null
                                     lastTapUpAtMs = 0L
@@ -5889,15 +5902,40 @@ class NativePlayerActivity : AppCompatActivity() {
         return if (h > 0L) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
     }
 
+    private fun buildPipParams(): PictureInPictureParams? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        val vs = player?.videoSize
+        val ratio = if (vs != null && vs.width > 0 && vs.height > 0) {
+            val raw = vs.width.toFloat() / vs.height.toFloat()
+            val clamped = raw.coerceIn(0.42f, 2.39f)
+            Rational((clamped * 1000f).toInt(), 1000)
+        } else {
+            Rational(16, 9)
+        }
+        return PictureInPictureParams.Builder()
+            .setAspectRatio(ratio)
+            .apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setAutoEnterEnabled(player?.isPlaying == true)
+                    setSeamlessResizeEnabled(true)
+                }
+            }
+            .build()
+    }
+
+    private fun updatePipParamsIfSupported() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isFinishing && !isDestroyed) {
+            runCatching {
+                buildPipParams()?.let { setPictureInPictureParams(it) }
+            }
+        }
+    }
+
     private fun enterPipSafe() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
-                val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9))
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    builder.setAutoEnterEnabled(true)
-                    builder.setSeamlessResizeEnabled(true)
-                }
-                enterPictureInPictureMode(builder.build())
+                val params = buildPipParams() ?: return
+                enterPictureInPictureMode(params)
             } catch (_: Exception) {
             }
         }
@@ -6619,6 +6657,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 refreshActiveVideoQualityMetrics(videoSize)
+                updatePipParamsIfSupported()
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -7868,7 +7907,15 @@ class NativePlayerActivity : AppCompatActivity() {
             val norm = u.trim().substringBefore("#").lowercase()
             !triedUrls.contains(u) && !triedNormalized.contains(norm)
         }
-        val untriedDirect = untriedIndices.filter { i ->
+        val healthyUntriedIndices = if (isLive) {
+            val healthy = untriedIndices.filter { i ->
+                !com.ariful.euthopiar.engine.StreamAcceleratorEngine.isHostPersistentlyUnhealthy(fallbackUrls[i])
+            }
+            healthy.ifEmpty { untriedIndices }
+        } else {
+            untriedIndices
+        }
+        val untriedDirect = healthyUntriedIndices.filter { i ->
             val u = fallbackUrls[i]
             !u.startsWith("stremio-lazy://", ignoreCase = true) &&
                 !isP2pStreamUrl(u) &&
@@ -8240,6 +8287,20 @@ class NativePlayerActivity : AppCompatActivity() {
                 updatedAt = System.currentTimeMillis()
             )
         )
+
+        // Auto-delete completed offline TV/anime episode once watched past 92% (or final 60s on >=5m episodes)
+        if (mType == MediaType.TV &&
+            seasonNumber > 0 &&
+            episodeNumber > 0 &&
+            durMs >= 300_000L &&
+            (posMs.toFloat() / durMs.toFloat() >= 0.92f || (durMs - posMs) <= 60_000L) &&
+            runCatching { prefs.getSettingBoolean("auto_delete_watched_downloads", true) }.getOrDefault(true)
+        ) {
+            runCatching {
+                UniversalDownloadEngine.getInstance(applicationContext)
+                    .deleteCompletedEpisodeIfWatched(mediaId, seasonNumber, episodeNumber)
+            }
+        }
     }
 
     override fun onUserLeaveHint() {

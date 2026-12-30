@@ -94,8 +94,8 @@ class AvoApplication : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader {
         val coilDispatcher = Dispatcher().apply {
-            maxRequests = 32
-            maxRequestsPerHost = 8
+            maxRequests = 48
+            maxRequestsPerHost = 12
         }
         return ImageLoader.Builder(applicationContext)
             .components {
@@ -103,14 +103,14 @@ class AvoApplication : Application(), ImageLoaderFactory {
             }
             .memoryCache {
                 MemoryCache.Builder(applicationContext)
-                    .maxSizePercent(0.18)
+                    .maxSizePercent(0.24)
                     .strongReferencesEnabled(true)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(File(applicationContext.cacheDir, "image_cache"))
-                    .maxSizeBytes(150L * 1024L * 1024L)
+                    .maxSizeBytes(250L * 1024L * 1024L)
                     .build()
             }
             .okHttpClient {
@@ -119,8 +119,8 @@ class AvoApplication : Application(), ImageLoaderFactory {
                     .connectionPool(PlayerPlaybackNetworking.sharedConnectionPool)
                     .dns(PlayerPlaybackNetworking.playbackDns)
                     .addInterceptor(BrotliInterceptor)
-                    .connectTimeout(8, TimeUnit.SECONDS)
-                    .readTimeout(15, TimeUnit.SECONDS)
+                    .connectTimeout(6, TimeUnit.SECONDS)
+                    .readTimeout(12, TimeUnit.SECONDS)
                     .followRedirects(true)
                     .followSslRedirects(true)
                     .addInterceptor { chain ->
@@ -137,7 +137,9 @@ class AvoApplication : Application(), ImageLoaderFactory {
                     .build()
             }
             .allowHardware(true)
-            .crossfade(true)
+            .allowRgb565(true)
+            .respectCacheHeaders(false)
+            .crossfade(100)
             .build()
     }
 

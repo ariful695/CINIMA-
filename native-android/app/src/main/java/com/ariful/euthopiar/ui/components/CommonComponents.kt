@@ -668,12 +668,15 @@ fun ResilientUrlImage(
         ImageRequest.Builder(context)
             .data(activeUrl)
             .precision(Precision.INEXACT)
+            .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+            .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+            .networkCachePolicy(coil.request.CachePolicy.ENABLED)
             .apply {
                 if (maxSizePx != null && maxSizePx > 0) {
                     size(maxSizePx, maxSizePx)
                 }
             }
-            .crossfade(180)
+            .crossfade(110)
             .build()
     }
 
@@ -723,6 +726,7 @@ fun ResilientTmdbImage(
     alignment: Alignment = Alignment.Center,
     shape: Shape? = null,
     showShimmerWhileLoading: Boolean = false,
+    maxSizePx: Int? = null,
     fallbackContent: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -743,8 +747,35 @@ fun ResilientTmdbImage(
         alignment = alignment,
         shape = shape,
         showShimmerWhileLoading = showShimmerWhileLoading,
+        maxSizePx = maxSizePx,
         fallbackContent = fallbackContent
     )
+}
+
+fun preloadPosterBatch(
+    context: android.content.Context,
+    items: List<MediaItem>,
+    serverBaseUrl: String = AppPreferences(context).getServerBaseUrl(),
+    limit: Int = 18
+) {
+    if (items.isEmpty()) return
+    val loader = coil.Coil.imageLoader(context)
+    items.take(limit).forEach { item ->
+        val url = AvoRepository.tmdbImageCandidates(
+            path = item.posterPath,
+            secondaryPath = item.backdropPath,
+            size = "w342",
+            serverBaseUrl = serverBaseUrl
+        ).firstOrNull() ?: return@forEach
+        val req = ImageRequest.Builder(context)
+            .data(url)
+            .precision(Precision.INEXACT)
+            .size(360, 540)
+            .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+            .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+            .build()
+        loader.enqueue(req)
+    }
 }
 
 @Composable
@@ -788,11 +819,12 @@ fun PosterMediaCard(
         ResilientTmdbImage(
             primaryPath = item.posterPath,
             secondaryPath = item.backdropPath,
-            size = "w500",
+            size = "w342",
             contentDescription = item.title,
             contentScale = ContentScale.Crop,
             shape = cardShape,
             showShimmerWhileLoading = true,
+            maxSizePx = 380,
             modifier = Modifier.fillMaxSize(),
             fallbackContent = {
                 Box(

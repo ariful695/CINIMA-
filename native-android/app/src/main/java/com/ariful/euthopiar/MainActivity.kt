@@ -1183,14 +1183,33 @@ private fun AvoPlayNativeApp(
                 }
             }.takeIf { !it.isEmpty }
         } else null
+        // Rank Live TV backup mirrors by measured host health so dead/cooling-down backups are skipped automatically
+        val order = cleanFallbackUrls.indices.sortedBy { idx ->
+            com.ariful.euthopiar.engine.StreamAcceleratorEngine.hostScoreForSort(cleanFallbackUrls[idx])
+        }
+        val sortedFallbackUrls = order.map { cleanFallbackUrls[it] }
+        val sortedFallbackFormats = order.map { fallbackFormats.getOrNull(it).orEmpty() }
+        val sortedFallbackNames = order.map { fallbackNames.getOrNull(it).orEmpty() }
+        val sortedFallbackLanguages = order.map { fallbackLanguages.getOrNull(it).orEmpty() }
+        val sortedFallbackHeaders = order.map { fallbackHeaderBundles.getOrNull(it) ?: Bundle() }
+        val sortedFallbackDrms = order.map { fallbackDrmJsons.getOrNull(it).orEmpty() }
+
+        runCatching {
+            com.ariful.euthopiar.engine.StreamAcceleratorEngine.prewarmLinkAsync(
+                rawUrl = primaryUrl,
+                headers = channel.headers,
+                isHeavyHint = false
+            )
+        }
+
         val livePayloadId = PlayerLaunchPayloadCache.put(
             PlayerLaunchPayloadCache.Payload(
-                fallbackUrls = cleanFallbackUrls,
-                fallbackFormats = fallbackFormats,
-                fallbackProviderNames = fallbackNames,
-                fallbackServerLanguages = fallbackLanguages,
-                fallbackHeaderBundles = fallbackHeaderBundles,
-                fallbackDrmJsons = fallbackDrmJsons,
+                fallbackUrls = sortedFallbackUrls,
+                fallbackFormats = sortedFallbackFormats,
+                fallbackProviderNames = sortedFallbackNames,
+                fallbackServerLanguages = sortedFallbackLanguages,
+                fallbackHeaderBundles = sortedFallbackHeaders,
+                fallbackDrmJsons = sortedFallbackDrms,
                 primaryHeaders = primaryLiveHeaders
             )
         )

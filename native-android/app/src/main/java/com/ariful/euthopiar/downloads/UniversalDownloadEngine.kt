@@ -591,6 +591,162 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         return f.takeIf { it.exists() && it.isFile && it.length() > 512L * 1024L }
     }
 
+    fun findCompletedMovieFile(mediaId: Int): File? {
+        if (mediaId <= 0) return null
+        val candidate = synchronized(jobsById) {
+            jobsById.values.firstOrNull { j ->
+                j.state == DownloadState.COMPLETED &&
+                    j.meta.mediaId == mediaId &&
+                    j.meta.mediaType == MediaType.MOVIE &&
+                    j.outputPath.isNotBlank()
+            }
+        } ?: return null
+        val f = File(candidate.outputPath)
+        return f.takeIf { it.exists() && it.isFile && it.length() > 512L * 1024L }
+    }
+
+    fun findEpisodeDownloadJob(mediaId: Int, season: Int, episode: Int): DownloadJob? {
+        if (mediaId <= 0 || season <= 0 || episode <= 0) return null
+        return synchronized(jobsById) {
+            jobsById.values
+                .filter { j ->
+                    j.meta.mediaId == mediaId &&
+                        j.meta.seasonNumber == season &&
+                        j.meta.episodeNumber == episode &&
+                        j.state != DownloadState.CANCELED
+                }
+                .maxByOrNull { j ->
+                    when (j.state) {
+                        DownloadState.COMPLETED -> 4
+                        DownloadState.DOWNLOADING, DownloadState.POSTPROCESSING, DownloadState.RESOLVING -> 3
+                        DownloadState.QUEUED, DownloadState.DETECTING, DownloadState.PAUSED -> 2
+                        else -> 1
+                    }
+                }
+        }
+    }
+
+    fun findMovieDownloadJob(mediaId: Int): DownloadJob? {
+        if (mediaId <= 0) return null
+        return synchronized(jobsById) {
+            jobsById.values
+                .filter { j ->
+                    j.meta.mediaId == mediaId &&
+                        j.meta.mediaType == MediaType.MOVIE &&
+                        j.state != DownloadState.CANCELED
+                }
+                .maxByOrNull { j ->
+                    when (j.state) {
+                        DownloadState.COMPLETED -> 4
+                        DownloadState.DOWNLOADING, DownloadState.POSTPROCESSING, DownloadState.RESOLVING -> 3
+                        DownloadState.QUEUED, DownloadState.DETECTING, DownloadState.PAUSED -> 2
+                        else -> 1
+                    }
+                }
+        }
+    }
+
+    /**
+     * Deletes a completed offline TV/anime episode file once the user finishes watching it.
+     */
+    fun deleteCompletedEpisodeIfWatched(mediaId: Int, season: Int, episode: Int): Boolean {
+        if (mediaId <= 0 || season <= 0 || episode <= 0) return false
+        val ids = synchronized(jobsById) {
+            jobsById.values
+                .filter { j ->
+                    j.state == DownloadState.COMPLETED &&
+                        j.meta.mediaId == mediaId &&
+                        j.meta.seasonNumber == season &&
+                        j.meta.episodeNumber == episode
+                }
+                .map { it.id }
+        }
+        if (ids.isEmpty()) return false
+        ids.forEach { deleteJob(it) }
+        return true
+    }
+
+    /**
+     * Queues all missing episodes of a season in the background by picking each episode's healthiest direct/P2P mirror.
+     */
+    fun enqueueSeasonBatch(
+        targets: List<com.ariful.euthopiar.data.ServerPickerTarget>,
+        repository: com.ariful.euthopiar.data.AvoRepository,
+        onEpisodeQueued: (queued: Int, total: Int) -> Unit = { _, _ -> }
+    ) {
+        val pending = targets.filter { t ->
+            val s = t.seasonNumber ?: 0
+            val e = t.episodeNumber ?: 0
+            t.item.id > 0 && s > 0 && e > 0 && !hasActiveOrCompletedEpisode(t.item.id, s, e)
+        }
+        if (pending.isEmpty()) {
+            onEpisodeQueued(0, 0)
+            return
+        }
+        val total = pending.size
+        scope.launch(Dispatchers.IO) {
+            var queuedCount = 0
+            pending.forEach { t ->
+                val s = t.seasonNumber ?: return@forEach
+                val e = t.episodeNumber ?: return@forEach
+                if (hasActiveOrCompletedEpisode(t.item.id, s, e)) {
+                    queuedCount++
+                    onEpisodeQueued(queuedCount, total)
+                    return@forEach
+                }
+                val collected = mutableListOf<com.ariful.euthopiar.data.StreamSource>()
+                try {
+                    withTimeoutOrNull(14_000L) {
+                        repository.resolveStreamsProgressive(t).collect { batch ->
+                            if (batch.sources.isNotEmpty()) {
+                                val doneEarly = synchronized(collected) {
+                                    val seen = collected.mapTo(HashSet()) { it.url }
+                                    batch.sources.forEach { src ->
+                                        if (seen.add(src.url)) collected.add(src)
+                                    }
+                                    val hasDirect = collected.any {
+                                        !it.isP2P &&
+                                            !it.url.startsWith("inbuilt-torrent://", true) &&
+                                            !it.url.startsWith("magnet:", true) &&
+                                            !it.format.equals("youtube", true) &&
+                                            it.isReachable != false
+                                    }
+                                    hasDirect && collected.size >= 4
+                                }
+                                if (doneEarly) throw CancellationException("enough_season_candidates")
+                            }
+                        }
+                    }
+                } catch (c: CancellationException) {
+                    if (c.message != "enough_season_candidates") throw c
+                } catch (_: Throwable) {
+                }
+                val snapshot = synchronized(collected) { collected.toList() }
+                if (snapshot.isNotEmpty()) {
+                    val title = "${t.item.title} · S${s}E$e"
+                    val id = enqueueBestHealthyDownload(
+                        candidates = snapshot,
+                        title = title,
+                        meta = DownloadMediaMeta(
+                            mediaId = t.item.id,
+                            mediaType = t.item.mediaType,
+                            posterPath = t.item.posterPath,
+                            backdropPath = t.item.backdropPath,
+                            seasonNumber = s,
+                            episodeNumber = e,
+                            episodeTitle = t.episodeTitle ?: title
+                        ),
+                        turboMode = _settings.value.turboMode
+                    )
+                    if (id != null) {
+                        queuedCount++
+                        onEpisodeQueued(queuedCount, total)
+                    }
+                }
+            }
+        }
+    }
+
     /**
      * Picks the healthiest non-circuit-broken direct stream first (falling back to top-seeded P2P torrent)
      * and attaches backup mirrors as automatic failover sources.

@@ -249,6 +249,18 @@ fun HomeScreen(
     val context = LocalContext.current
 
     LaunchedEffect(Unit) {
+        // Prefetch upcoming home shelf posters right away so scrolling shows images instantly
+        runCatching {
+            val serverBase = repository.baseUrl()
+            val warmupItems = (crunchyrollAnime.take(8) + trendingAnime.take(8) + trendingToday.take(8) + popularSeries.take(8))
+                .distinctBy { "${it.mediaType.value}:${it.id}" }
+            com.ariful.euthopiar.ui.components.preloadPosterBatch(
+                context = context,
+                items = warmupItems,
+                serverBaseUrl = serverBase,
+                limit = 24
+            )
+        }
         // Smart stale-while-revalidate: keep fresh cached home shelves (< 20 min) instantly with zero redundant requests
         val freshTtlMs = 20L * 60L * 1000L
         coroutineScope {

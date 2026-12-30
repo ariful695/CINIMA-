@@ -54,6 +54,10 @@ import com.ariful.euthopiar.ui.components.rubberPageOverscroll
 import com.ariful.euthopiar.ui.theme.AvoColors
 import com.ariful.euthopiar.ui.theme.LocalAccentColor
 import kotlinx.coroutines.delay
+import java.util.concurrent.ConcurrentHashMap
+
+private val searchMemoryCache = ConcurrentHashMap<String, Pair<List<MediaItem>, Long>>()
+private val discoverMemoryCache = ConcurrentHashMap<String, Pair<List<MediaItem>, Long>>()
 
 @Composable
 fun SearchScreen(
@@ -70,15 +74,47 @@ fun SearchScreen(
     var query by remember { mutableStateOf("") }
     var typeFilter by remember { mutableStateOf("all") }
     var selectedGenreId by remember { mutableStateOf<Int?>(null) }
+    var rawResults by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var items by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
 
-    LaunchedEffect(query, typeFilter, selectedGenreId) {
+    LaunchedEffect(query, selectedGenreId, typeFilter) {
         val clean = query.trim()
+        val now = System.currentTimeMillis()
+        val cacheTtlMs = 10L * 60L * 1000L
         if (clean.isNotBlank()) {
-            delay(300L)
-            isLoading = true
+            val cacheKey = clean.lowercase()
+            val cached = searchMemoryCache[cacheKey]?.takeIf { now - it.second < cacheTtlMs }?.first
+            if (cached != null) {
+                rawResults = cached
+                items = when (typeFilter) {
+                    "movie" -> cached.filter { it.mediaType.value == "movie" }
+                    "tv" -> cached.filter { it.mediaType.value == "tv" }
+                    else -> cached
+                }
+                isLoading = false
+                return@LaunchedEffect
+            }
+            // Instant local filter preview while debounce waits
+            if (rawResults.isNotEmpty()) {
+                val localHits = rawResults.filter { it.title.contains(clean, ignoreCase = true) }
+                if (localHits.isNotEmpty()) {
+                    items = when (typeFilter) {
+                        "movie" -> localHits.filter { it.mediaType.value == "movie" }
+                        "tv" -> localHits.filter { it.mediaType.value == "tv" }
+                        else -> localHits
+                    }
+                }
+            }
+            delay(180L)
+            isLoading = items.isEmpty()
             val found = repository.searchMulti(clean)
+            searchMemoryCache[cacheKey] = found to System.currentTimeMillis()
+            while (searchMemoryCache.size > 40) {
+                val oldestKey = searchMemoryCache.entries.minByOrNull { it.value.second }?.key ?: break
+                searchMemoryCache.remove(oldestKey)
+            }
+            rawResults = found
             items = when (typeFilter) {
                 "movie" -> found.filter { it.mediaType.value == "movie" }
                 "tv" -> found.filter { it.mediaType.value == "tv" }
@@ -87,16 +123,38 @@ fun SearchScreen(
             onAddRecentSearch(clean)
             isLoading = false
         } else if (typeFilter != "all" || selectedGenreId != null) {
+            val effectiveType = if (typeFilter == "tv") "tv" else "movie"
+            val dKey = "${effectiveType}_${selectedGenreId ?: "all"}"
+            val cached = discoverMemoryCache[dKey]?.takeIf { now - it.second < cacheTtlMs }?.first
+            if (cached != null) {
+                rawResults = cached
+                items = cached
+                isLoading = false
+                return@LaunchedEffect
+            }
             isLoading = true
-            items = repository.discoverByFilters(
-                typeFilter = if (typeFilter == "tv") "tv" else "movie",
+            val found = repository.discoverByFilters(
+                typeFilter = effectiveType,
                 genreId = selectedGenreId,
                 year = null
             )
+            discoverMemoryCache[dKey] = found to System.currentTimeMillis()
+            rawResults = found
+            items = found
             isLoading = false
         } else {
+            val cached = discoverMemoryCache["trending_today"]?.takeIf { now - it.second < cacheTtlMs }?.first
+            if (cached != null) {
+                rawResults = cached
+                items = cached
+                isLoading = false
+                return@LaunchedEffect
+            }
             isLoading = true
-            items = repository.getTrendingToday()
+            val found = repository.getTrendingToday()
+            discoverMemoryCache["trending_today"] = found to System.currentTimeMillis()
+            rawResults = found
+            items = found
             isLoading = false
         }
     }

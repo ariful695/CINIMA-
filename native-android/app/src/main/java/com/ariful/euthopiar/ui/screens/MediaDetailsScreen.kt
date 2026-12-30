@@ -51,6 +51,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -115,6 +116,28 @@ fun MediaDetailsScreen(
 ) {
     val accent = LocalAccentColor.current
     val context = LocalContext.current
+    val dlEngine = remember(context) { com.ariful.euthopiar.downloads.UniversalDownloadEngine.getInstance(context) }
+    val allDownloadJobs by dlEngine.jobs.collectAsState()
+    val movieDownloadJob = remember(allDownloadJobs, seedItem.id, seedItem.mediaType) {
+        if (seedItem.mediaType == MediaType.MOVIE) {
+            allDownloadJobs.firstOrNull { j ->
+                j.meta.mediaId == seedItem.id &&
+                    j.meta.mediaType == MediaType.MOVIE &&
+                    j.state != com.ariful.euthopiar.downloads.DownloadState.CANCELED
+            }
+        } else null
+    }
+    val episodeJobsMap = remember(allDownloadJobs, seedItem.id, selectedSeason) {
+        allDownloadJobs
+            .filter { j ->
+                j.meta.mediaId == seedItem.id &&
+                    j.meta.seasonNumber == selectedSeason &&
+                    (j.meta.episodeNumber ?: 0) > 0 &&
+                    j.state != com.ariful.euthopiar.downloads.DownloadState.CANCELED
+            }
+            .associateBy { it.meta.episodeNumber ?: 0 }
+    }
+    var seasonBatchStatus by remember(seedItem.id, selectedSeason) { mutableStateOf<String?>(null) }
 
     var details by remember(seedItem.id, seedItem.mediaType) {
         mutableStateOf(MediaDetails(item = seedItem))
@@ -640,19 +663,34 @@ fun MediaDetailsScreen(
                             onClick = { onDownloadTarget(primaryPlayTarget) },
                             scaleDown = 0.9f
                         )
+                        val isMovieSaved = movieDownloadJob?.state == com.ariful.euthopiar.downloads.DownloadState.COMPLETED
+                        val isMovieDownloading = movieDownloadJob?.state?.isActive == true
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
                                 .then(downloadTap)
                                 .clip(CircleShape)
-                                .background(accent.copy(alpha = 0.18f))
-                                .border(1.dp, accent.copy(alpha = 0.52f), CircleShape),
+                                .background(
+                                    when {
+                                        isMovieSaved -> Color(0xFF10B981).copy(alpha = 0.24f)
+                                        isMovieDownloading -> accent.copy(alpha = 0.30f)
+                                        else -> accent.copy(alpha = 0.18f)
+                                    }
+                                )
+                                .border(
+                                    1.dp,
+                                    when {
+                                        isMovieSaved -> Color(0xFF34D399).copy(alpha = 0.72f)
+                                        else -> accent.copy(alpha = 0.52f)
+                                    },
+                                    CircleShape
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Download,
-                                contentDescription = "Download",
-                                tint = Color.White,
+                                imageVector = if (isMovieSaved) Icons.Rounded.Check else Icons.Rounded.Download,
+                                contentDescription = if (isMovieSaved) "Saved Offline" else "Download",
+                                tint = if (isMovieSaved) Color(0xFF6EE7B7) else Color.White,
                                 modifier = Modifier.size(21.dp)
                             )
                         }
@@ -733,24 +771,78 @@ fun MediaDetailsScreen(
             if (selectedTab == "episodes" && activeItem.mediaType == MediaType.TV) {
                 if (details.seasons.isNotEmpty()) {
                     item(key = "seasonSelector") {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(details.seasons, key = { it.seasonNumber }) { s ->
-                                val active = s.seasonNumber == selectedSeason
-                                Box(
+                            LazyRow(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(details.seasons, key = { it.seasonNumber }) { s ->
+                                    val active = s.seasonNumber == selectedSeason
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (active) Color.White.copy(alpha = 0.22f) else AvoColors.TileDark)
+                                            .border(1.dp, if (active) Color.White.copy(alpha = 0.60f) else AvoColors.GlassBorder, RoundedCornerShape(12.dp))
+                                            .clickable { selectedSeason = s.seasonNumber }
+                                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = s.name,
+                                            color = Color.White,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                            if (episodes.isNotEmpty()) {
+                                val missingCount = episodes.count { ep ->
+                                    val st = episodeJobsMap[ep.episodeNumber]?.state
+                                    st == null || st == com.ariful.euthopiar.downloads.DownloadState.FAILED
+                                }
+                                Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (active) Color.White.copy(alpha = 0.22f) else AvoColors.TileDark)
-                                        .border(1.dp, if (active) Color.White.copy(alpha = 0.60f) else AvoColors.GlassBorder, RoundedCornerShape(12.dp))
-                                        .clickable { selectedSeason = s.seasonNumber }
-                                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                                        .background(if (missingCount == 0) Color(0xFF10B981).copy(alpha = 0.20f) else accent.copy(alpha = 0.22f))
+                                        .border(
+                                            1.dp,
+                                            if (missingCount == 0) Color(0xFF34D399).copy(alpha = 0.65f) else accent.copy(alpha = 0.58f),
+                                            RoundedCornerShape(12.dp)
+                                        )
+                                        .clickable(enabled = missingCount > 0 && seasonBatchStatus == null) {
+                                            val targets = episodes.distinctBy { "${it.seasonNumber}-${it.episodeNumber}" }.map { ep ->
+                                                ServerPickerTarget(
+                                                    item = activeItem,
+                                                    seasonNumber = ep.seasonNumber,
+                                                    episodeNumber = ep.episodeNumber,
+                                                    episodeTitle = ep.name
+                                                )
+                                            }
+                                            seasonBatchStatus = "Queuing…"
+                                            dlEngine.enqueueSeasonBatch(targets, repository) { done, total ->
+                                                seasonBatchStatus = if (total == 0 || done >= total) null else "$done/$total"
+                                            }
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
+                                    Icon(
+                                        imageVector = if (missingCount == 0) Icons.Rounded.Check else Icons.Rounded.Download,
+                                        contentDescription = "Download Season",
+                                        tint = if (missingCount == 0) Color(0xFF6EE7B7) else Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
                                     Text(
-                                        text = s.name,
-                                        color = Color.White,
-                                        fontSize = 12.5.sp,
+                                        text = seasonBatchStatus ?: if (missingCount == 0) "Saved" else "Season ($missingCount)",
+                                        color = if (missingCount == 0) Color(0xFF6EE7B7) else Color.White,
+                                        fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
@@ -781,6 +873,7 @@ fun MediaDetailsScreen(
                     items(episodes.distinctBy { "${it.seasonNumber}-${it.episodeNumber}" }, key = { "ep-${it.seasonNumber}-${it.episodeNumber}" }) { ep ->
                         EpisodeCardRow(
                             episode = ep,
+                            downloadJob = episodeJobsMap[ep.episodeNumber],
                             onPlay = {
                                 onSelectTargetToPlay(
                                     ServerPickerTarget(
@@ -1162,6 +1255,7 @@ fun MediaDetailsScreen(
 @Composable
 private fun EpisodeCardRow(
     episode: Episode,
+    downloadJob: com.ariful.euthopiar.downloads.DownloadJob? = null,
     onPlay: () -> Unit,
     onDownload: () -> Unit = {}
 ) {
@@ -1213,6 +1307,25 @@ private fun EpisodeCardRow(
                     fontWeight = FontWeight.Bold
                 )
             }
+            if (downloadJob != null) {
+                val isDone = downloadJob.state == com.ariful.euthopiar.downloads.DownloadState.COMPLETED
+                val pct = (downloadJob.progressFraction * 100f).toInt().coerceIn(0, 99)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(5.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (isDone) Color(0xD9065F46) else Color(0xCC0F172A))
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = if (isDone) "OFFLINE" else if (downloadJob.state.isActive) "$pct%" else downloadJob.state.label.uppercase(),
+                        color = if (isDone) Color(0xFF6EE7B7) else Color(0xFF93C5FD),
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
         }
 
         Column(modifier = Modifier.weight(1f)) {
@@ -1253,16 +1366,22 @@ private fun EpisodeCardRow(
             horizontalArrangement = Arrangement.spacedBy(7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val epSaved = downloadJob?.state == com.ariful.euthopiar.downloads.DownloadState.COMPLETED
             Box(
                 modifier = Modifier
                     .size(32.dp)
                     .then(rememberSpringTapModifier(onClick = onDownload, scaleDown = 0.88f))
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
+                    .background(if (epSaved) Color(0xFF10B981).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f))
+                    .border(1.dp, if (epSaved) Color(0xFF34D399).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.16f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Download, "Download Episode", tint = Color.White, modifier = Modifier.size(16.dp))
+                Icon(
+                    imageVector = if (epSaved) Icons.Rounded.Check else Icons.Rounded.Download,
+                    contentDescription = if (epSaved) "Saved Offline" else "Download Episode",
+                    tint = if (epSaved) Color(0xFF6EE7B7) else Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
             }
             Box(
                 modifier = Modifier
