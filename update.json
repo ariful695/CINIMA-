@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.429",
-  "latestVersionCode": 429,
+  "latestVersion": "1.2.430",
+  "latestVersionCode": 430,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.429-429/AVOPLAY.apk",
-  "sha256": "8c5c89819fb32a00e5c8bb8a78b106ef464a052f7343dab69ebc572d962633fb",
-  "fileSizeBytes": 67885728,
-  "releaseNotes": "• perf: optimize streaming and network performance\n• fix(player,downloads): ensure thread safety and correct UI state handling\n• feat(player): optimize image loading, stream failover, and live prewarming\n• feat(downloads): add retry failed downloads and auto-download setting",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.430-430/AVOPLAY.apk",
+  "sha256": "b4aab1f3d32d84dbe283668f1b72316326685f9f9453eaa728dd1192d83881d7",
+  "fileSizeBytes": 67895936,
+  "releaseNotes": "• refactor(player): optimize mirror probing and resource concurrency limits\n• perf: optimize streaming and network performance\n• fix(player,downloads): ensure thread safety and correct UI state handling",
   "forceUpdate": false,
-  "updatedAt": "2026-12-30T14:06:42.940Z"
+  "updatedAt": "2026-12-30T15:54:31.636Z"
 }
