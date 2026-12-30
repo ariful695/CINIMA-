@@ -1092,7 +1092,7 @@ class NativePlayerActivity : AppCompatActivity() {
                         repository = lazyLiveRepository,
                         target = target,
                         preferredQuality = preferredQuality,
-                        initialSourceTimeoutMs = 13_500L
+                        initialSourceTimeoutMs = 8_500L
                     )
                 }
             } catch (c: CancellationException) {
@@ -1154,14 +1154,24 @@ class NativePlayerActivity : AppCompatActivity() {
             fallbackHeaderBundles = ArrayList(alternatives.map { source ->
                 Bundle().apply { source.headers.forEach { (key, value) -> putString(key, value) } }
             })
-            // Only skip player-level health verification when the autoplay probe actually confirmed this stream is reachable (200/206);
-            // otherwise let beginServerHealthCheck verify alternatives instead of stalling on a blind URL.
-            respectUserSelection = selected.isReachable == true || alternatives.isEmpty()
+            // Start direct HTTP/HLS/MP4 streams immediately in ExoPlayer (already ranked/probed in resolveBestAutoplayStream)
+            // instead of running a duplicate blocking beginServerHealthCheck() round-trip.
+            val isDirectHttpSelected = !isP2pStreamUrl(selected.url) && selected.url.startsWith("http", ignoreCase = true)
+            respectUserSelection = selected.isReachable == true || isDirectHttpSelected || alternatives.isEmpty()
             uiProviderDiscovery = false
             refreshUiMirrorInfo()
             initPlayer()
             if (!isLive && !isOfflinePlayback && mediaId > 0 && !skipBgDiscovery && alternatives.size < 5 && liveMirrorDiscoveryJob?.isActive != true) {
-                startBackgroundMirrorDiscovery(target)
+                if (alternatives.isEmpty()) {
+                    startBackgroundMirrorDiscovery(target)
+                } else {
+                    lifecycleScope.launch {
+                        kotlinx.coroutines.delay(4_000L)
+                        if (!isFinishing && !isDestroyed && liveMirrorDiscoveryJob?.isActive != true) {
+                            startBackgroundMirrorDiscovery(target)
+                        }
+                    }
+                }
             }
         }
     }
@@ -7351,6 +7361,7 @@ class NativePlayerActivity : AppCompatActivity() {
                         if (!isP2P && (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://"))) {
                             try {
                                 val requestBuilder = Request.Builder().url(cleanUrl).get()
+                                    .header("X-Avo-Probe", "1")
                                 if (!cleanUrl.contains(".m3u8", true)) {
                                     requestBuilder.header("Range", "bytes=0-4095")
                                 }
@@ -7422,9 +7433,9 @@ class NativePlayerActivity : AppCompatActivity() {
             }
             try {
                 // Wait long enough for mobile TLS handshakes on direct HTTPS mirrors, exiting early as soon as one responds reachable
-                val gotWinner = firstWinnerLatch.await(2_200, TimeUnit.MILLISECONDS)
+                val gotWinner = firstWinnerLatch.await(1_400, TimeUnit.MILLISECONDS)
                 if (gotWinner) {
-                    latch.await(120, TimeUnit.MILLISECONDS)
+                    latch.await(80, TimeUnit.MILLISECONDS)
                 }
             } catch (_: InterruptedException) {
             }
@@ -7470,6 +7481,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
     private fun recordServerResult(url: String, success: Boolean, latencyMs: Long = 0L) {
         if (url.isBlank() || isOfflinePlayback || isLocalOfflineUrl(url)) return
+        com.ariful.euthopiar.engine.StreamAcceleratorEngine.recordPlaybackOutcome(url, success, latencyMs)
         val key = "server_" + url.hashCode()
         val editor = streamHealthPrefs.edit()
         if (success) {
@@ -7514,7 +7526,11 @@ class NativePlayerActivity : AppCompatActivity() {
         val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
         val preservedPos = capturePreservedPositionMs()
 
-        var effectiveUrl = parsedCleanUrl
+        var effectiveUrl = if (!isLive && !isOfflinePlayback && !isLocalOfflineUrl(parsedCleanUrl)) {
+            com.ariful.euthopiar.engine.StreamAcceleratorEngine.getCachedRedirectUrl(parsedCleanUrl) ?: parsedCleanUrl
+        } else {
+            parsedCleanUrl
+        }
         val safeStartPos: Long
         if (!isLive && effectiveUrl.contains("remux=1", true)) {
             val parsedRemux = runCatching { Uri.parse(effectiveUrl) }.getOrNull()
@@ -7710,6 +7726,8 @@ class NativePlayerActivity : AppCompatActivity() {
                 val readyToPlay = st?.readyToPlay == true
                 val peers = st?.peers ?: 0
                 val seeders = st?.seeders ?: 0
+                val activeTrackers = st?.activeTrackers ?: 0
+                val dhtNodes = st?.dhtNodes ?: 0L
                 val speedKbps = st?.speedKbps ?: 0L
                 val displayBytes = st?.prebufferedBytes ?: 0L
                 val targetBytes = (st?.targetBytes ?: (prebufferMb.toLong() * 1024L * 1024L)).coerceAtLeast(1L)
@@ -7736,17 +7754,18 @@ class NativePlayerActivity : AppCompatActivity() {
                             readyToPlay -> "Buffer locked! Launching playback..."
                             headReady && !tailReady -> "Fetching MP4 index (moov)..."
                             metadataReady && prebufferedMb > 0.01 -> "Prebuffering sequential chunks ($pct%)..."
-                            peers > 0 -> "Connected to $peers peers · fetching header..."
+                            peers > 0 -> "Connected to $peers peers ($seeders seeds) · fetching header..."
+                            activeTrackers > 0 -> "Announcing to $activeTrackers trackers & DHT ($dhtNodes nodes)..."
                             else -> "Discovering BitTorrent peers & trackers..."
                         }
                         uiP2pStats = String.format(
                             Locale.US,
-                            "Inbuilt P2P · Peers: %d · Seeds: %d · %s · %.2f / %.1f MB",
+                            "P2P · Peers: %d · Seeds: %d · %s · DHT: %d · Trackers: %d",
                             peers,
                             seeders,
                             speedLabel,
-                            prebufferedMb,
-                            targetMb
+                            dhtNodes,
+                            activeTrackers
                         )
                     }
                 }
@@ -7754,7 +7773,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 val isP2pReady = localStreamUrl.isNotBlank() && (
                     readyToPlay ||
                         (metadataReady && headReady && tailReady && displayBytes >= minReady) ||
-                        (elapsed >= 22_000L && headReady && tailReady && displayBytes >= minOf(minReady, 512L * 1024L))
+                        (elapsed >= 18_000L && headReady && tailReady && displayBytes >= minOf(minReady, 512L * 1024L))
                     )
 
                 if (isP2pReady) {
@@ -7798,7 +7817,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 }
 
                 try {
-                    Thread.sleep(if (elapsed < 3_000L) 100L else 200L)
+                    Thread.sleep(if (elapsed < 4_000L) 50L else 120L)
                 } catch (_: InterruptedException) {
                     break
                 }
@@ -7864,7 +7883,11 @@ class NativePlayerActivity : AppCompatActivity() {
                     fallbackHeaderBundles.getOrNull(targetIdx + 1)?.let { b ->
                         b.keySet().forEach { k -> b.getString(k)?.let { upcomingHdrs[k] = it } }
                     }
-                    StreamingPlaybackCacheManager.prebufferHeadAsync(upcomingUrl, upcomingHdrs)
+                    com.ariful.euthopiar.engine.StreamAcceleratorEngine.prewarmLinkAsync(
+                        rawUrl = upcomingUrl,
+                        headers = upcomingHdrs,
+                        isHeavyHint = upcomingUrl.contains(".mkv", true) || upcomingUrl.contains("4k", true) || upcomingUrl.contains("2160p", true)
+                    )
                 }
             }
             beginLoadUrl(nextUrl)

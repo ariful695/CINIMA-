@@ -81,6 +81,7 @@ import com.ariful.euthopiar.data.MediaType
 import com.ariful.euthopiar.data.ServerPickerTarget
 import com.ariful.euthopiar.data.StreamSource
 import com.ariful.euthopiar.data.SubtitleTrack
+import com.ariful.euthopiar.engine.StreamAcceleratorEngine
 import com.ariful.euthopiar.player.PlayerPlaybackNetworking
 import com.ariful.euthopiar.player.StreamingPlaybackCacheManager
 import com.ariful.euthopiar.ui.components.Material3ExpressiveLoader
@@ -494,6 +495,7 @@ private fun rankAutoplaySources(
                     false -> 2
                 }
             }
+            .thenBy { StreamAcceleratorEngine.computeFastStartPenalty(it) } // Adaptive host health, circuit-breaker cooldowns & heavy-link steering
             .thenBy { it.responseMs ?: it.pingMs ?: Long.MAX_VALUE } // Fastest measured server ALWAYS wins regardless of quality!
             .thenBy { sizeStartupPenalty(it, preferredQuality) } // Before probing: lightest fast streams/HLS first, avoiding heavy 4K/multi-GB rips
             .thenBy { qualityPreferenceMatch(it, preferredQuality) } // Deprioritize heavy 4K unless fastest/only
@@ -538,7 +540,11 @@ private fun prewarmSelectionStreams(selection: AutoplayStreamSelection) {
     if (isP2pSource(primary)) {
         StreamingPlaybackCacheManager.prewarmTorrentAsync(primary.url)
     } else if (primary.url.startsWith("http", true)) {
-        StreamingPlaybackCacheManager.prebufferHeadAsync(primary.url, primary.headers)
+        StreamAcceleratorEngine.prewarmLinkAsync(
+            rawUrl = primary.url,
+            headers = primary.headers,
+            isHeavyHint = StreamAcceleratorEngine.isHeavyLink(primary)
+        )
     }
 }
 
@@ -593,9 +599,9 @@ suspend fun resolveBestAutoplayStream(
     repository: AvoRepository,
     target: ServerPickerTarget,
     preferredQuality: String,
-    plavioWaitTimeoutMs: Long = 260L,
-    directFallbackTimeoutMs: Long = 140L,
-    initialSourceTimeoutMs: Long = 13_500L
+    plavioWaitTimeoutMs: Long = 220L,
+    directFallbackTimeoutMs: Long = 120L,
+    initialSourceTimeoutMs: Long = 8_500L
 ): AutoplayStreamSelection? {
     val key = autoplayCacheKey(target, preferredQuality)
     val now = System.currentTimeMillis()
@@ -659,16 +665,16 @@ private suspend fun probeTopAutoplayCandidates(
     isAnimeTarget: Boolean = false
 ): List<StreamSource> = coroutineScope {
     val probeTimeoutClient = sharedProbeClient.newBuilder()
-        .connectTimeout(2_000, TimeUnit.MILLISECONDS)
-        .readTimeout(2_200, TimeUnit.MILLISECONDS)
-        .callTimeout(2_800, TimeUnit.MILLISECONDS)
+        .connectTimeout(1_600, TimeUnit.MILLISECONDS)
+        .readTimeout(1_600, TimeUnit.MILLISECONDS)
+        .callTimeout(2_200, TimeUnit.MILLISECONDS)
         .build()
     val targets = candidates.withIndex().filter { (_, src) ->
         !isP2pSource(src) &&
             !src.url.startsWith("stremio-lazy://", ignoreCase = true) &&
             src.url.startsWith("http", ignoreCase = true) &&
             src.isReachable == null
-    }.take(10)
+    }.take(8)
     if (targets.isEmpty()) return@coroutineScope candidates
 
     val topTargetIdx = targets.first().index
@@ -702,7 +708,7 @@ private suspend fun probeTopAutoplayCandidates(
                     val head = if (read > 0) String(buf, 0, read, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n') else ""
                     val isHlsManifest = head.startsWith("#EXTM3U", ignoreCase = true)
                     val isDashManifest = head.contains("<MPD", ignoreCase = true)
-                    val minMovieProbeBytes = if (isAnimeTarget) 75L * 1024L * 1024L else 95L * 1024L * 1024L
+                    val minMovieProbeBytes = if (isAnimeTarget) 35L * 1024L * 1024L else 55L * 1024L * 1024L
                     val isTinyMovieTrailer = isMovieTarget &&
                         !isHlsManifest &&
                         !isDashManifest &&
@@ -716,7 +722,7 @@ private suspend fun probeTopAutoplayCandidates(
                         isDashManifest -> "dash"
                         else -> src.format
                     }
-                    when {
+                    val result = when {
                         isTinyMovieTrailer ->
                             src.copy(pingMs = elapsedMs, responseMs = elapsedMs, isReachable = false)
                         (res.isSuccessful || res.code == 206) && !isHtmlOrJson ->
@@ -740,20 +746,19 @@ private suspend fun probeTopAutoplayCandidates(
                         else ->
                             src.copy(pingMs = elapsedMs, responseMs = elapsedMs, isReachable = null)
                     }
+                    StreamAcceleratorEngine.recordProbeOutcome(cleanUrl, result.isReachable, elapsedMs, res.code)
+                    result
                 }
             } catch (c: CancellationException) {
                 throw c
             } catch (_: Throwable) {
-                src.copy(isReachable = false)
+                src.copy(isReachable = null)
             }
             completed[idx] = updated
-            // Fast-winner exit: complete immediately on fast non-MKV candidate or after a brief 100ms tie-break once ANY reachable direct candidate responds
-            val isFastDirectNonMkv = updated.isReachable == true &&
-                autoplayTier(updated) <= 1 &&
-                autoplayFormatPriority(updated) <= 1 &&
-                sizeStartupPenalty(updated, preferredQuality) <= 1
+            // Fast-winner exit: complete immediately on ANY reachable Tier 0/1 direct stream, or after a brief 65ms tie-break for lower-tier direct hits
+            val isFastDirectHit = updated.isReachable == true && autoplayTier(updated) <= 1
             val topFinished = completed[topTargetIdx]
-            if (isFastDirectNonMkv ||
+            if (isFastDirectHit ||
                 (idx == topTargetIdx && updated.isReachable == true) ||
                 (topFinished?.isReachable == false && updated.isReachable == true) ||
                 completed.size >= targets.size
@@ -761,14 +766,14 @@ private suspend fun probeTopAutoplayCandidates(
                 firstWinner.complete(Unit)
             } else if (updated.isReachable == true && firstReachableGraceStarted.compareAndSet(false, true)) {
                 launch {
-                    kotlinx.coroutines.delay(95L)
+                    kotlinx.coroutines.delay(65L)
                     firstWinner.complete(Unit)
                 }
             }
         }
     }
 
-    withTimeoutOrNull(2_600L) {
+    withTimeoutOrNull(1_850L) {
         firstWinner.await()
     }
     jobs.forEach { it.cancel() }
@@ -780,14 +785,15 @@ private suspend fun resolveBestAutoplayStreamUncached(
     repository: AvoRepository,
     target: ServerPickerTarget,
     preferredQuality: String,
-    plavioWaitTimeoutMs: Long = 260L,
+    plavioWaitTimeoutMs: Long = 220L,
     directFallbackTimeoutMs: Long = 120L,
-    initialSourceTimeoutMs: Long = 13_500L
+    initialSourceTimeoutMs: Long = 8_500L
 ): AutoplayStreamSelection? = coroutineScope {
     var latest = com.ariful.euthopiar.data.StreamResolutionResult(emptyList(), emptyList(), plavioCompleted = false)
     val probeCache = ConcurrentHashMap<String, StreamSource>()
     val probeInFlight = ConcurrentHashMap.newKeySet<String>()
     val winnerSignal = CompletableDeferred<StreamSource>()
+    val firstDirectArrived = CompletableDeferred<Unit>()
     val discoveryDone = CompletableDeferred<Unit>()
     val probeJobs = java.util.Collections.synchronizedList(mutableListOf<kotlinx.coroutines.Job>())
     val isMovie = target.item.mediaType == MediaType.MOVIE
@@ -833,14 +839,15 @@ private suspend fun resolveBestAutoplayStreamUncached(
                         !probeCache.containsKey(key) && probeInFlight.add(key)
                     }
                 if (unprobedDirect.isNotEmpty()) {
+                    firstDirectArrived.complete(Unit)
                     val rankedUnprobed = rankAutoplaySources(unprobedDirect, preferHindi = false, preferredQuality = preferredQuality)
                     val diverseBatch = buildList {
                         val seenProviders = HashSet<String>()
                         rankedUnprobed.forEach { cand ->
-                            if (size < 10 && seenProviders.add(cand.providerName.lowercase())) add(cand)
+                            if (size < 8 && seenProviders.add(cand.providerName.lowercase())) add(cand)
                         }
                         rankedUnprobed.forEach { cand ->
-                            if (size < 10 && none { it.url == cand.url }) add(cand)
+                            if (size < 8 && none { it.url == cand.url }) add(cand)
                         }
                     }
                     // Release unpicked URLs so a later batch or second-chance pass can probe them if needed
@@ -889,11 +896,29 @@ private suspend fun resolveBestAutoplayStreamUncached(
             val watcherB = launch {
                 discoveryDone.await()
                 val snapshotJobs = synchronized(probeJobs) { probeJobs.toList() }
-                withTimeoutOrNull(1_800L) {
+                withTimeoutOrNull(800L) {
                     snapshotJobs.forEach { it.join() }
                 }
                 if (!winnerSignal.isCompleted) {
                     raceResult.complete(null)
+                }
+            }
+            // Direct-first fast fallback: if direct HTTP/HLS/MP4 links arrived but probes are blocked/slow (e.g. WAF 403 on Range bytes=0-2047),
+            // launch the best direct link immediately instead of stalling until deep/P2P waves time out.
+            val watcherC = launch {
+                firstDirectArrived.await()
+                kotlinx.coroutines.delay(2_400L)
+                if (!winnerSignal.isCompleted) {
+                    val directReady = latest.sources
+                        .filter(::isRealDirectHttp)
+                        .distinctBy { it.url.trim().lowercase() }
+                        .map { probeCache[it.url.trim()] ?: it }
+                        .filter { it.isReachable != false }
+                    if (directReady.isNotEmpty()) {
+                        raceResult.complete(
+                            rankAutoplaySources(directReady, preferHindi = false, preferredQuality = preferredQuality).firstOrNull()
+                        )
+                    }
                 }
             }
             try {
@@ -901,6 +926,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
             } finally {
                 watcherA.cancel()
                 watcherB.cancel()
+                watcherC.cancel()
             }
         }
     } finally {
@@ -918,9 +944,9 @@ private suspend fun resolveBestAutoplayStreamUncached(
             realDirectAll.filter { it.isReachable == null },
             preferHindi = false,
             preferredQuality = preferredQuality
-        ).take(8)
+        ).take(6)
         if (remainingUnprobed.isNotEmpty()) {
-            val secondChance = withTimeoutOrNull(2_400L) {
+            val secondChance = withTimeoutOrNull(1_400L) {
                 probeTopAutoplayCandidates(
                     candidates = remainingUnprobed,
                     preferredQuality = preferredQuality,

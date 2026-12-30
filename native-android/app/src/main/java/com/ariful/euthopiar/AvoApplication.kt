@@ -49,6 +49,9 @@ class AvoApplication : Application(), ImageLoaderFactory {
         }
 
         val appCtx = applicationContext
+        runCatching {
+            com.ariful.euthopiar.engine.StreamAcceleratorEngine.init(appCtx)
+        }
         val prefs = AppPreferences(appCtx)
         runCatching {
             PlayerPlaybackNetworking.configureDohProvider(

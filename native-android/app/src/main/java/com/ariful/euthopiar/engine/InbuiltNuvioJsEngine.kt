@@ -195,7 +195,7 @@ class InbuiltNuvioJsEngine(
     // Each QuickJS C JSRuntime stays strictly bound to its single owning OS thread while keeping
     // JS_POLYFILL_BOOTSTRAP, compiled plugin AST, and plugin-internal caches (seed/cookie/domain) warm across runs.
     private val vmThreadSeq = AtomicInteger(1)
-    private val vmPoolSize = 6
+    private val vmPoolSize = 10
     private val maxWarmVmsPerSlot = 2
     private val slotPermits = Semaphore(vmPoolSize)
     private val vmSlots = Array(vmPoolSize) { idx -> VmSlot(idx) }
@@ -335,9 +335,9 @@ class InbuiltNuvioJsEngine(
 
     // Dedicated per-lane concurrency gates so wave bursts never starve instant Euthopiar/Anime scrapers
     private val scriptFetchGate = Semaphore(24)
-    private val instantRunGate = Semaphore(12)
-    private val fastRunGate = Semaphore(10)
-    private val deepRunGate = Semaphore(6)
+    private val instantRunGate = Semaphore(10)
+    private val fastRunGate = Semaphore(6)
+    private val deepRunGate = Semaphore(4)
     private val globalManifestGate = Semaphore(16)
 
     private val manifestCache = ConcurrentHashMap<String, CachedEntry<ManifestPayload>>()
@@ -830,14 +830,14 @@ class InbuiltNuvioJsEngine(
         }
 
         val execTimeoutMs = when (lane) {
-            "instant" -> 9_500L
-            "fast" -> 10_500L
-            else -> 12_000L
+            "instant" -> 6_800L
+            "fast" -> 8_500L
+            else -> 10_000L
         }
         val graceMs = when (lane) {
-            "instant" -> 2_200L
-            "fast" -> 2_200L
-            else -> 2_600L
+            "instant" -> 950L
+            "fast" -> 1_400L
+            else -> 1_800L
         }
         val laneGate = when (lane) {
             "instant" -> instantRunGate
@@ -898,9 +898,9 @@ class InbuiltNuvioJsEngine(
                     }
                     if (freshSources.isNotEmpty()) {
                         val hitScrapers = scrapersWithHits.incrementAndGet()
-                        if ((hitScrapers >= 3 && uniqueSourceCount >= 6) ||
-                            hitScrapers >= 4 ||
-                            (lane == "instant" && hitScrapers >= 2 && uniqueSourceCount >= 10)
+                        if ((lane == "instant" && (hitScrapers >= 2 || uniqueSourceCount >= 4)) ||
+                            (hitScrapers >= 3 && uniqueSourceCount >= 6) ||
+                            hitScrapers >= 4
                         ) {
                             if (graceStarted.compareAndSet(false, true)) {
                                 val tJob = launch {

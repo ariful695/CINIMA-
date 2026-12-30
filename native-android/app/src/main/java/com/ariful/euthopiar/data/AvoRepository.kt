@@ -3973,6 +3973,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                 !isStravoFallbackAddon(addon) &&
                 !addon.id.equals("stremio-youtube-cinema", true) &&
                 !isP2pStremioAddon(addon)
+        }.sortedBy { addon ->
+            com.ariful.euthopiar.engine.StreamAcceleratorEngine.hostScoreForSort(addon.manifestUrl)
         }
         val fallbackDirectStremioAddons = enabledStremio.filter { isStravoFallbackAddon(it) }
         val enabledCustomScrapers = enabledStremio.filter { it.id in synclerWeydKodiIds }
@@ -4070,12 +4072,19 @@ class AvoRepository(private val prefs: AppPreferences) {
                     plavioCompleted.set(true)
                 } else {
                     launch {
-                        val quickImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
-                            ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
-                            ?: withTimeoutOrNull(380L) { imdbJob.await() }
-                        val quickKitsu = if (isAnimeMedia) {
-                            withTimeoutOrNull(400L) { kitsuJob?.await() }
-                        } else null
+                        val quickPair = coroutineScope {
+                            val imdbD = async {
+                                item.imdbId?.takeIf { it.startsWith("tt", true) }
+                                    ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
+                                    ?: withTimeoutOrNull(240L) { imdbJob.await() }
+                            }
+                            val kitsuD = async {
+                                if (isAnimeMedia) withTimeoutOrNull(240L) { kitsuJob?.await() } else null
+                            }
+                            imdbD.await() to kitsuD.await()
+                        }
+                        val quickImdb = quickPair.first
+                        val quickKitsu = quickPair.second
                         val initialEpMap = EpisodeMappingInfo(imdbId = quickImdb, kitsuId = quickKitsu)
                         try {
                             plavioAddons.map { addon ->
@@ -4099,12 +4108,19 @@ class AvoRepository(private val prefs: AppPreferences) {
                 if (otherDirectAddons.isNotEmpty()) {
                     launch {
                         try {
-                            val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
-                                ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
-                                ?: withTimeoutOrNull(420L) { imdbJob.await() }
-                            val resolvedKitsu = if (isAnimeMedia) {
-                                withTimeoutOrNull(380L) { kitsuJob?.await() }
-                            } else null
+                            val resolvedPair = coroutineScope {
+                                val imdbD = async {
+                                    item.imdbId?.takeIf { it.startsWith("tt", true) }
+                                        ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
+                                        ?: withTimeoutOrNull(280L) { imdbJob.await() }
+                                }
+                                val kitsuD = async {
+                                    if (isAnimeMedia) withTimeoutOrNull(280L) { kitsuJob?.await() } else null
+                                }
+                                imdbD.await() to kitsuD.await()
+                            }
+                            val resolvedImdb = resolvedPair.first
+                            val resolvedKitsu = resolvedPair.second
                             val initialEpMap = EpisodeMappingInfo(imdbId = resolvedImdb, kitsuId = resolvedKitsu)
                             val directGate = Semaphore(10)
                             otherDirectAddons.map { addon ->
@@ -4181,7 +4197,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             if (hindiPriorityUrls.isNotEmpty()) {
                 launch {
                     try {
-                        withTimeoutOrNull(1_400L) { instantDone.await() }
+                        withTimeoutOrNull(600L) { instantDone.await() }
                         val nuvioImdb = withTimeoutOrNull(120L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
                         localNuvioEngine.resolveStreams(
                             manifestUrls = hindiPriorityUrls,
@@ -4218,7 +4234,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             if (generalUrls.isNotEmpty()) {
                 launch {
                     try {
-                        withTimeoutOrNull(2_200L) { instantDone.await() }
+                        withTimeoutOrNull(1_050L) { instantDone.await() }
                         val nuvioImdb = withTimeoutOrNull(120L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
                         localNuvioEngine.resolveStreams(
                             manifestUrls = generalUrls,
@@ -4276,8 +4292,8 @@ class AvoRepository(private val prefs: AppPreferences) {
             if (allNuvioUrls.isNotEmpty()) {
                 launch {
                     try {
-                        withTimeoutOrNull(2_400L) { instantDone.await() }
-                        withTimeoutOrNull(1_200L) { fastDone.await() }
+                        withTimeoutOrNull(1_400L) { instantDone.await() }
+                        withTimeoutOrNull(700L) { fastDone.await() }
                         val nuvioImdb = withTimeoutOrNull(150L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
                         localNuvioEngine.resolveStreams(
                             manifestUrls = allNuvioUrls,
@@ -4315,12 +4331,12 @@ class AvoRepository(private val prefs: AppPreferences) {
                     return@launch
                 }
                 val startWaitMs = System.currentTimeMillis()
-                while (!directSourceArrived.isCompleted && (System.currentTimeMillis() - startWaitMs) < 1_800L) {
+                while (!directSourceArrived.isCompleted && (System.currentTimeMillis() - startWaitMs) < 850L) {
                     if (plavioCompleted.get() && instantDone.isCompleted) break
-                    kotlinx.coroutines.delay(50L)
+                    kotlinx.coroutines.delay(40L)
                 }
                 if (directSourceArrived.isCompleted) {
-                    kotlinx.coroutines.delay(120L)
+                    kotlinx.coroutines.delay(50L)
                 }
                 directWaveDone.complete(Unit)
             }

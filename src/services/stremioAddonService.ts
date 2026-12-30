@@ -1349,9 +1349,13 @@ export const stremioAddonService = {
                 (/\.(mp4|webm)(\?|$)/i.test(urlWithoutQuery) && !innerQueryUrl) ||
                 /\.(mp4|webm)(\?|$)/i.test(innerQueryUrl) ||
                 /\.(mp4|webm)$/i.test(filenameHint);
+              const hasHeavyAudioOrContainerHint = /(?<![a-z0-9])(\.mkv|mkv|dts|truehd|ddp|eac3|ac3|remux|x265|hevc|10bit)(?![a-z0-9])/i.test(
+                `${rawText} ${filenameHint}`
+              );
               const isKnownMkvHost =
                 !isExplicitBrowserMp4 &&
                 !isHls &&
+                hasHeavyAudioOrContainerHint &&
                 /(?:\.r2\.cloudflarestorage\.com\/|pixeldrain\.(?:com|dev)\/api\/file\/|video-downloads\.googleusercontent\.com\/|googleusercontent\.com\/|workers\.dev\/)/i.test(
                   lowerUrl
                 );

@@ -1984,32 +1984,76 @@ function rewriteM3u8Playlist(playlistText: string, baseUrl: string, hParam: stri
 }
 
 const DEFAULT_TORRENT_TRACKERS = [
-  'udp://open.stealth.si:80/announce',
-  'https://tr.nyacat.pw:443/announce',
-  'udp://open.demonii.com:1337/announce',
+  // Global high-uptime UDP trackers
   'udp://tracker.opentrackr.org:1337/announce',
-  'http://tracker.dler.org:6969/announce',
+  'udp://open.stealth.si:80/announce',
   'udp://tracker.torrent.eu.org:451/announce',
+  'udp://open.demonii.com:1337/announce',
   'udp://exodus.desync.com:6969/announce',
-  'http://tracker.opentrackr.org:1337/announce',
-  'udp://tracker.therarbg.to:6969/announce',
+  'udp://tracker.openbittorrent.com:6969/announce',
   'udp://explodie.org:6969/announce',
-  'http://tracker.renfei.net:8080/announce',
+  'udp://tracker.dler.org:6969/announce',
+  'udp://tracker.qu.ax:6969/announce',
+  'udp://tracker.therarbg.to:6969/announce',
   'udp://tracker-udp.gbitt.info:80/announce',
   'udp://tracker.internetwarriors.net:1337/announce',
-  'http://tracker.mywaifu.best:6969/announce',
-  'http://tracker.qu.ax:6969/announce',
   'udp://tracker.tiny-vps.com:6969/announce',
   'udp://retracker.lanta-net.ru:2710/announce',
+  'udp://retracker01-msk-virt.corbina.net:80/announce',
   'udp://tracker.bittor.pw:1337/announce',
   'udp://tracker.cyberia.is:6969/announce',
   'udp://p4p.arenabg.com:1337/announce',
   'udp://tracker.moeking.me:6969/announce',
+  'udp://open.tracker.cl:1337/announce',
+  'udp://movies.zsw.ca:6969/announce',
+  'udp://tracker.bitsearch.to:1337/announce',
+  'udp://tracker.tryhackx.org:6969/announce',
+  'udp://tracker.fnix.net:6969/announce',
+  'udp://tracker.srv00.com:6969/announce',
+  'udp://udp.tracker.projectk.org:23333/announce',
+  'udp://tracker.ducks.party:1984/announce',
+  'udp://wepzone.net:6969/announce',
+  'udp://martin-gebhardt.eu:25/announce',
+  // HTTP/HTTPS trackers (bypass ISP UDP throttling)
+  'http://tracker.opentrackr.org:1337/announce',
+  'http://tracker.dler.org:6969/announce',
+  'http://tracker.qu.ax:6969/announce',
+  'http://tracker.renfei.net:8080/announce',
   'https://tracker.tamersunion.org:443/announce',
   'https://tracker.gbitt.info:443/announce',
-  'udp://9.rarbg.com:2810/announce',
-  'udp://tracker.openbittorrent.com:6969/announce',
+  'https://tracker.yemekyedim.com:443/announce',
+  'https://tracker.bt4g.com:443/announce',
+  // Anime / Asian / Nyaa trackers
+  'https://tr.nyacat.pw:443/announce',
+  'http://nyaa.tracker.wf:7777/announce',
+  'http://open.acgnxtracker.com:80/announce',
+  'http://tracker.mywaifu.best:6969/announce',
+  'https://tracker.nanoha.org:443/announce',
+  'https://tracker.loligirl.cn:443/announce',
+  'http://anidex.moe:6969/announce',
 ];
+
+const LIVE_TRACKER_SOURCE_URLS = [
+  'https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt',
+  'https://cdn.jsdelivr.net/gh/ngosang/trackerslist@master/trackers_best_ip.txt',
+  'https://raw.githubusercontent.com/XIU2/TrackersListCollection/master/best.txt',
+  'https://cf.trackerslist.com/best.txt',
+];
+
+function parseTrackerListText(raw: string): string[] {
+  if (!raw) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const tr = line.trim();
+    if (!tr || tr.startsWith('#')) continue;
+    if (/^(udp|https?):\/\//i.test(tr) && !seen.has(tr)) {
+      seen.add(tr);
+      out.push(tr);
+    }
+  }
+  return out;
+}
 
 function normalizeTorrentInfoHash(raw: string): string {
   const clean = (raw || '').trim();
@@ -2031,6 +2075,88 @@ function normalizeTorrentInfoHash(raw: string): string {
 }
 
 const TORRENT_TMP_ROOT = '/tmp/kinostream-torrents';
+const LIVE_TRACKERS_CACHE_FILE = path.join(TORRENT_TMP_ROOT, 'live_trackers.txt');
+const LIVE_TRACKERS_TTL_MS = 6 * 60 * 60 * 1000;
+let liveTorrentTrackers: string[] = [];
+let lastLiveTrackersRefreshAt = 0;
+let liveTrackersRefreshInFlight = false;
+
+try {
+  if (fs.existsSync(LIVE_TRACKERS_CACHE_FILE)) {
+    const stat = fs.statSync(LIVE_TRACKERS_CACHE_FILE);
+    const cached = parseTrackerListText(fs.readFileSync(LIVE_TRACKERS_CACHE_FILE, 'utf8'));
+    if (cached.length > 0) {
+      liveTorrentTrackers = cached;
+      lastLiveTrackersRefreshAt = stat.mtimeMs;
+    }
+  }
+} catch {
+  // Ignore cache read errors
+}
+
+function refreshLiveTorrentTrackersAsync() {
+  const now = Date.now();
+  if (liveTrackersRefreshInFlight) return;
+  if (liveTorrentTrackers.length > 0 && now - lastLiveTrackersRefreshAt < LIVE_TRACKERS_TTL_MS) return;
+  liveTrackersRefreshInFlight = true;
+  (async () => {
+    try {
+      const merged = new Set<string>();
+      for (const url of LIVE_TRACKER_SOURCE_URLS) {
+        try {
+          const ctrl = new AbortController();
+          const t = setTimeout(() => ctrl.abort(), 4500);
+          const resp = await fetch(url, {
+            signal: ctrl.signal,
+            headers: { 'User-Agent': 'Mozilla/5.0' },
+          });
+          clearTimeout(t);
+          if (resp.ok) {
+            const text = await resp.text();
+            for (const tr of parseTrackerListText(text)) merged.add(tr);
+          }
+        } catch {
+          // Ignore individual mirror errors
+        }
+        if (merged.size >= 80) break;
+      }
+      if (merged.size >= 10) {
+        const list = Array.from(merged).slice(0, 80);
+        liveTorrentTrackers = list;
+        lastLiveTrackersRefreshAt = Date.now();
+        try {
+          fs.mkdirSync(TORRENT_TMP_ROOT, { recursive: true });
+          fs.writeFileSync(LIVE_TRACKERS_CACHE_FILE, list.join('\n'), 'utf8');
+        } catch {
+          // Ignore cache write errors
+        }
+      }
+    } finally {
+      liveTrackersRefreshInFlight = false;
+    }
+  })();
+}
+
+// Kick off background tracker warm-up without blocking server startup
+refreshLiveTorrentTrackersAsync();
+setInterval(refreshLiveTorrentTrackersAsync, LIVE_TRACKERS_TTL_MS).unref();
+
+function buildMergedTorrentTrackers(extraTrackers: string[]): string[] {
+  const merged = new Set<string>();
+  for (const tr of extraTrackers) {
+    const clean = (tr || '').trim();
+    if (/^(udp|https?):\/\//i.test(clean)) merged.add(clean);
+  }
+  for (const tr of liveTorrentTrackers) {
+    if (merged.size >= 64) break;
+    merged.add(tr);
+  }
+  for (const tr of DEFAULT_TORRENT_TRACKERS) {
+    if (merged.size >= 64) break;
+    merged.add(tr);
+  }
+  return Array.from(merged);
+}
 
 interface PreparedTorrentFileState {
   fileIdx: number;
@@ -2057,7 +2183,9 @@ interface ActiveTorrentEntry {
   readyPromise?: Promise<TorrentEngineLike>;
   lastUsedAt: number;
   activeStreams: number;
+  activeTrackers: number;
   dirPath: string;
+  rescueTimers?: ReturnType<typeof setTimeout>[];
   preparedFiles: Map<number, PreparedTorrentFileState>;
 }
 const activeTorrents = new Map<string, ActiveTorrentEntry>();
@@ -2066,6 +2194,10 @@ function destroyTorrentEntry(hash: string) {
   const entry = activeTorrents.get(hash);
   if (!entry || entry.activeStreams > 0) return;
   activeTorrents.delete(hash);
+  if (entry.rescueTimers) {
+    for (const t of entry.rescueTimers) clearTimeout(t);
+    entry.rescueTimers = undefined;
+  }
   entry.preparedFiles.clear();
 
   const cleanupDir = () => {
@@ -2099,6 +2231,7 @@ setInterval(() => {
 }, 45000).unref();
 
 async function getReadyTorrentEntry(infoHash: string, extraTrackers: string[]): Promise<ActiveTorrentEntry> {
+  refreshLiveTorrentTrackersAsync();
   const hash = infoHash.toLowerCase().trim();
   const existing = activeTorrents.get(hash);
   if (existing) {
@@ -2122,7 +2255,7 @@ async function getReadyTorrentEntry(infoHash: string, extraTrackers: string[]): 
   const dirPath = path.join(TORRENT_TMP_ROOT, hash);
   fs.mkdirSync(dirPath, { recursive: true });
 
-  const trackers = Array.from(new Set([...extraTrackers, ...DEFAULT_TORRENT_TRACKERS])).slice(0, 32);
+  const trackers = buildMergedTorrentTrackers(extraTrackers);
   const magnet =
     `magnet:?xt=urn:btih:${hash}&` +
     trackers.map((t) => `tr=${encodeURIComponent(t)}`).join('&');
@@ -2132,8 +2265,8 @@ async function getReadyTorrentEntry(infoHash: string, extraTrackers: string[]): 
     tmp: TORRENT_TMP_ROOT,
     path: dirPath,
     trackers,
-    connections: 300,
-    uploads: 10,
+    connections: 450,
+    uploads: 12,
     dht: true,
     verify: fs.existsSync(torrentCacheFile),
   } as Record<string, unknown>);
@@ -2148,9 +2281,30 @@ async function getReadyTorrentEntry(infoHash: string, extraTrackers: string[]): 
     ready: false,
     lastUsedAt: Date.now(),
     activeStreams: 0,
+    activeTrackers: trackers.length,
     dirPath,
+    rescueTimers: [],
     preparedFiles: new Map(),
   };
+
+  // Automatic low-swarm rescue nudges (re-flood DHT/swarm if metadata slow or <5 connected wires)
+  for (const delayMs of [5000, 11000, 18000]) {
+    const rescueTimer = setTimeout(() => {
+      const current = activeTorrents.get(hash);
+      if (!current || current !== entry) return;
+      const wires = current.engine.swarm?.wires?.length || 0;
+      if (!current.ready || wires < 5) {
+        try {
+          (current.engine as unknown as { flood?: () => void }).flood?.();
+          (current.engine.swarm as unknown as { resume?: () => void })?.resume?.();
+        } catch {
+          // Ignore rescue errors
+        }
+      }
+    }, delayMs);
+    rescueTimer.unref?.();
+    entry.rescueTimers?.push(rescueTimer);
+  }
 
   entry.readyPromise = new Promise<TorrentEngineLike>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -2158,7 +2312,7 @@ async function getReadyTorrentEntry(infoHash: string, extraTrackers: string[]): 
         destroyTorrentEntry(hash);
         reject(new Error('Torrent metadata timeout — no reachable peers/seeds yet'));
       }
-    }, 25000);
+    }, 28000);
     entry.engine.on('ready', () => {
       clearTimeout(timer);
       entry.ready = true;
@@ -2353,7 +2507,7 @@ function prepareTorrentFile(
   const tailPieces = Math.max(1, Math.ceil((1.5 * 1024 * 1024) / pieceLength));
   const tailStartPiece = Math.max(fileStartPiece, fileEndPiece - tailPieces + 1);
 
-  const effectiveInitialMb = Math.max(prebufferMb, 12);
+  const effectiveInitialMb = Math.max(prebufferMb, 18);
   const rawPrebufferBytes = effectiveInitialMb * 1024 * 1024;
   const targetBytes = Math.min(fileLength, prebufferMb * 1024 * 1024);
   const prePieces = Math.max(1, Math.ceil(Math.min(fileLength, rawPrebufferBytes) / pieceLength));
@@ -2388,17 +2542,22 @@ function prepareTorrentFile(
           file.deselect();
         } catch {}
       }
-      // Phase 1 (Focused Fast-Start): dedicate top priority to piece #0 alone so headReady completes 2-4x faster
-      // instead of splitting bandwidth across 4-6 pieces + full tail range simultaneously.
+      // Phase 1 (Focused Fast-Start): dedicate top priority to piece #0 + tight head sequence so first frame starts rapidly
       engine.critical?.(fileStartPiece, 1);
       engine.select(fileStartPiece, fileStartPiece, 30);
       if (fileStartPiece + 1 <= fileEndPiece) {
-        engine.select(fileStartPiece + 1, Math.min(fileEndPiece, fileStartPiece + 1), 16);
+        engine.select(fileStartPiece + 1, Math.min(fileEndPiece, fileStartPiece + 1), 22);
       }
-      // For non-faststart MP4/M4V/MOV, only grab the single final piece (moov atom) concurrently at lower priority.
+      if (fileStartPiece + 2 <= fileEndPiece) {
+        engine.select(fileStartPiece + 2, Math.min(fileEndPiece, fileStartPiece + 2), 18);
+      }
+      // For MP4/M4V/MOV grab final moov atom piece concurrently; for MKV/WebM grab final Cues piece at lower priority
       const needsTailMoov = /\.(mp4|m4v|mov)$/i.test(file.name) && fileLength > 3 * 1024 * 1024;
+      const needsTailCues = /\.(mkv|webm)$/i.test(file.name) && fileLength > 3 * 1024 * 1024;
       if (needsTailMoov && fileEndPiece > fileStartPiece + 1) {
-        engine.select(fileEndPiece, fileEndPiece, 20);
+        engine.select(fileEndPiece, fileEndPiece, 22);
+      } else if (needsTailCues && fileEndPiece > fileStartPiece + 2) {
+        engine.select(fileEndPiece, fileEndPiece, 16);
       }
       (engine as unknown as { flood?: () => void }).flood?.();
 
@@ -2524,6 +2683,7 @@ function getTorrentPrebufferStatus(entry: ActiveTorrentEntry, state: PreparedTor
     progressPct,
     launchProgressPct,
     readyToPlay,
+    activeTrackers: entry.activeTrackers,
   };
 }
 
@@ -2542,8 +2702,8 @@ function prioritizeTorrentSeek(
       Math.floor((state.fileOffset + Math.max(0, seekByteOffset)) / state.pieceLength)
     )
   );
-  // Sliding 24 MB sequential lookahead window ahead of active cursor, with urgent 4 MB playhead focus
-  const aheadCount = Math.max(3, Math.ceil((24 * 1024 * 1024) / state.pieceLength));
+  // Sliding 36 MB sequential lookahead window ahead of active cursor, with urgent 4 MB playhead focus
+  const aheadCount = Math.max(4, Math.ceil((36 * 1024 * 1024) / state.pieceLength));
   const seekEnd = Math.min(state.fileEndPiece, seekPiece + aheadCount - 1);
   const urgentPieces = Math.max(1, Math.min(4, Math.ceil((4 * 1024 * 1024) / state.pieceLength)));
   const urgentEnd = Math.min(seekEnd, seekPiece + urgentPieces - 1);
@@ -6889,6 +7049,7 @@ async function startServer() {
         progressPct: 0,
         launchProgressPct: 0,
         readyToPlay: false,
+        activeTrackers: entry.activeTrackers,
       });
     }
 

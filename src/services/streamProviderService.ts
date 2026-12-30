@@ -19,6 +19,7 @@ import {
 } from '../utils/streamFilters';
 import { doesTextMatchTargetEpisode, extractEpisodeSignals } from '../utils/episodeMatcher';
 import { EpisodeMappingResult, fetchClientEpisodeMapping } from '../utils/episodeMapping';
+import { streamFastEngine } from './streamFastEngine';
 
 export interface StreamQueryParams {
   tmdbId: number;
@@ -541,6 +542,7 @@ function rankSource(
   }
 
   score += getQualityMatchDelta(s.quality, preferredQuality);
+  score += streamFastEngine.getFastStartScoreDelta(s);
   if (/(cam|hdcam|ts|telesync|hdts)/i.test(meta)) score += 6;
   if (/(hevc|x265|h265|\.mkv)/i.test(meta) && isRemux) score += 1.5;
   return score;
@@ -627,6 +629,7 @@ function mergeResults(
 
   if (allSources.length > 0) {
     allSources[0].isDefault = true;
+    streamFastEngine.preconnectStreamOrigins(allSources, 3);
   }
   return allSources;
 }

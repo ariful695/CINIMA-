@@ -691,7 +691,7 @@ object PlayerPlaybackNetworking {
                 var response = reqChain.proceed(current)
                 var attempts = 0
                 val maxRetries = when {
-                    isFastProbe -> if (response.code == 429) 0 else 1
+                    isFastProbe -> 0
                     isStreamProxy -> 1
                     else -> 2
                 }
