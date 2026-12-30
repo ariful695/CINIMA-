@@ -87,12 +87,12 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         }
 
         private const val IO_BUFFER_BYTES = 256 * 1024 // 256 KB buffer for peak disk/network throughput
-        private const val MIN_CHUNK_SIZE = 4L * 1024L * 1024L // 4 MB floor per Range chunk
-        private const val MAX_CHUNK_SIZE_NORMAL = 16L * 1024L * 1024L // 16 MB chunk sizing for large movies
+        private const val MIN_CHUNK_SIZE = 2L * 1024L * 1024L // 2 MB floor per Range chunk for faster multi-segment start
+        private const val MAX_CHUNK_SIZE_NORMAL = 12L * 1024L * 1024L // 12 MB chunk sizing for large movies
         private const val MAX_CHUNK_SIZE_TURBO = 20L * 1024L * 1024L // 20 MB chunk sizing for high-speed links
         private const val MAX_SPLIT_THRESHOLD = 1024L * 1024L // Split unfinished range if > 1 MB left
-        private const val MIN_MULTI_CONN_SIZE = 20L * 1024L * 1024L // Route >= 20 MB files to multi-conn Range; keep < 20 MB on keep-alive HTTP
-        private const val MAX_RETRIES_PER_PIECE = 5
+        private const val MIN_MULTI_CONN_SIZE = 8L * 1024L * 1024L // Route >= 8 MB files to parallel Range workers; keep < 8 MB single-stream
+        private const val MAX_RETRIES_PER_PIECE = 6
         private const val UI_EMIT_INTERVAL_MS = 250L // Max 4 updates/sec
         private const val PERSIST_INTERVAL_MS = 1200L
         private const val SPEED_HISTORY_POINTS = 32
@@ -557,6 +557,123 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
     fun resumeAllPaused() {
         val ids = synchronized(jobsById) { jobsById.values.filter { it.state == DownloadState.PAUSED }.map { it.id } }
         ids.forEach { resumeJob(it) }
+    }
+
+    fun retryAllFailed() {
+        val ids = synchronized(jobsById) { jobsById.values.filter { it.state == DownloadState.FAILED }.map { it.id } }
+        ids.forEach { retryJob(it) }
+    }
+
+    fun hasActiveOrCompletedEpisode(mediaId: Int, season: Int, episode: Int): Boolean {
+        if (mediaId <= 0 || season <= 0 || episode <= 0) return false
+        return synchronized(jobsById) {
+            jobsById.values.any { j ->
+                j.meta.mediaId == mediaId &&
+                    j.meta.seasonNumber == season &&
+                    j.meta.episodeNumber == episode &&
+                    j.state !in setOf(DownloadState.CANCELED, DownloadState.FAILED)
+            }
+        }
+    }
+
+    fun findCompletedEpisodeFile(mediaId: Int, season: Int, episode: Int): File? {
+        if (mediaId <= 0 || season <= 0 || episode <= 0) return null
+        val candidate = synchronized(jobsById) {
+            jobsById.values.firstOrNull { j ->
+                j.state == DownloadState.COMPLETED &&
+                    j.meta.mediaId == mediaId &&
+                    j.meta.seasonNumber == season &&
+                    j.meta.episodeNumber == episode &&
+                    j.outputPath.isNotBlank()
+            }
+        } ?: return null
+        val f = File(candidate.outputPath)
+        return f.takeIf { it.exists() && it.isFile && it.length() > 512L * 1024L }
+    }
+
+    /**
+     * Picks the healthiest non-circuit-broken direct stream first (falling back to top-seeded P2P torrent)
+     * and attaches backup mirrors as automatic failover sources.
+     */
+    fun enqueueBestHealthyDownload(
+        candidates: List<com.ariful.euthopiar.data.StreamSource>,
+        title: String,
+        meta: DownloadMediaMeta = DownloadMediaMeta(),
+        turboMode: Boolean = _settings.value.turboMode
+    ): String? {
+        val usable = candidates.filter { src ->
+            isValidQueueUrl(src.url) &&
+                !src.format.equals("youtube", true) &&
+                !src.url.contains("youtube.com", true) &&
+                !src.url.contains("youtu.be", true) &&
+                src.isReachable != false &&
+                !com.ariful.euthopiar.engine.StreamAcceleratorEngine.isHostPersistentlyUnhealthy(src.url)
+        }
+        val pool = usable.ifEmpty { candidates.filter { isValidQueueUrl(it.url) && !it.format.equals("youtube", true) } }
+        if (pool.isEmpty()) return null
+
+        val ranked = pool.sortedWith(
+            compareBy<com.ariful.euthopiar.data.StreamSource> { src ->
+                val isP2p = src.isP2P || src.url.startsWith("inbuilt-torrent://", true) || src.url.startsWith("magnet:", true)
+                val isRemux = src.url.contains("remux=1", true)
+                when {
+                    !isP2p && !isRemux && src.isReachable == true -> 0
+                    !isP2p && !isRemux -> 1
+                    isP2p && (src.seeders ?: 0) >= 8 -> 2
+                    !isP2p && isRemux -> 3
+                    isP2p -> 4
+                    else -> 5
+                }
+            }
+                .thenBy { com.ariful.euthopiar.engine.StreamAcceleratorEngine.computeFastStartPenalty(it) }
+                .thenBy { it.responseMs ?: it.pingMs ?: Long.MAX_VALUE }
+                .thenByDescending { it.seeders ?: 0 }
+        )
+        val primary = ranked.first()
+        val fallbacks = ranked.drop(1).take(6).map {
+            DownloadFallbackSource(url = it.url, headers = it.headers)
+        }
+        return enqueueUrl(
+            url = primary.url,
+            title = title,
+            headers = primary.headers,
+            turboMode = turboMode,
+            meta = meta,
+            autoPickBestQuality = true,
+            fallbackSources = fallbacks
+        )
+    }
+
+    /**
+     * Silently queues the next TV/anime episode download in the background while watching the current one.
+     */
+    fun autoEnqueueNextEpisodeDownload(
+        mediaId: Int,
+        mediaType: MediaType,
+        mediaTitle: String,
+        season: Int,
+        nextEpisode: Int,
+        candidates: List<com.ariful.euthopiar.data.StreamSource>,
+        posterPath: String? = null,
+        backdropPath: String? = null
+    ): String? {
+        if (hasActiveOrCompletedEpisode(mediaId, season, nextEpisode)) return null
+        val epTitle = "$mediaTitle · S${season}E$nextEpisode"
+        val meta = DownloadMediaMeta(
+            mediaId = mediaId,
+            mediaType = mediaType,
+            posterPath = posterPath,
+            backdropPath = backdropPath,
+            seasonNumber = season,
+            episodeNumber = nextEpisode,
+            episodeTitle = epTitle
+        )
+        return enqueueBestHealthyDownload(
+            candidates = candidates,
+            title = epTitle,
+            meta = meta,
+            turboMode = _settings.value.turboMode
+        )
     }
 
     fun resumeJob(jobId: String) {
@@ -1691,15 +1808,16 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
             if (elapsed - lastUiUpdateMs >= 750L || lastUiUpdateMs == 0L) {
                 lastUiUpdateMs = elapsed
                 val speedText = if (st.speedKbps > 0L) " · ${st.speedKbps} KB/s" else ""
+                val dhtText = if (st.dhtNodes > 0L) " · DHT ${st.dhtNodes}" else ""
                 putJob(
                     job.copy(
                         state = DownloadState.RESOLVING,
-                        activeLimitReason = "Swarm: ${st.peers} peers · ${st.seeders} seeds$speedText"
+                        activeLimitReason = "Swarm: ${st.peers} peers · ${st.seeders} seeds$speedText$dhtText"
                     ),
                     forceEmit = true
                 )
             }
-            if (elapsed >= 60_000L) {
+            if (elapsed >= 120_000L) {
                 failJob(
                     job.id,
                     DownloadErrorCode.TORRENT_NO_METADATA,
@@ -2770,8 +2888,8 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         return when {
             turbo && isWifi -> 24
             turbo -> 16
-            isWifi -> 12
-            else -> 6
+            isWifi -> 16
+            else -> 8
         }
     }
 

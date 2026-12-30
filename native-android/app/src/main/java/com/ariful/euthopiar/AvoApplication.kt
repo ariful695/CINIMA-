@@ -34,6 +34,13 @@ import java.util.concurrent.TimeoutException
  */
 class AvoApplication : Application(), ImageLoaderFactory {
 
+    companion object {
+        @Volatile
+        private var appContextRef: android.content.Context? = null
+
+        fun appContextOrNull(): android.content.Context? = appContextRef
+    }
+
     private val startupExecutor = Executors.newFixedThreadPool(3) { r ->
         Thread(r, "AvoStartupWarmup").apply { isDaemon = true }
     }
@@ -49,6 +56,7 @@ class AvoApplication : Application(), ImageLoaderFactory {
         }
 
         val appCtx = applicationContext
+        appContextRef = appCtx
         runCatching {
             com.ariful.euthopiar.engine.StreamAcceleratorEngine.init(appCtx)
         }

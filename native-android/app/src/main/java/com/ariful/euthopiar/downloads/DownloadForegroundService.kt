@@ -27,9 +27,11 @@ class DownloadForegroundService : Service() {
     companion object {
         const val CHANNEL_ID = "avoplay_universal_downloads"
         const val NOTIF_ID = 4401
+        const val STATUS_NOTIF_ID = 4402
         const val ACTION_START = "com.ariful.euthopiar.downloads.START"
         const val ACTION_PAUSE_ALL = "com.ariful.euthopiar.downloads.PAUSE_ALL"
         const val ACTION_RESUME_ALL = "com.ariful.euthopiar.downloads.RESUME_ALL"
+        const val ACTION_RETRY_FAILED = "com.ariful.euthopiar.downloads.RETRY_FAILED"
         const val ACTION_OPEN_DOWNLOADS = "com.ariful.euthopiar.downloads.OPEN_DOWNLOADS"
 
         fun ensureRunning(context: Context) {
@@ -58,7 +60,7 @@ class DownloadForegroundService : Service() {
         super.onCreate()
         createChannel()
         acquireLocks()
-        isForegroundPromoted = promoteForeground(buildNotification("Preparing app vault download...", 0, true, 0L, 0))
+        isForegroundPromoted = promoteForeground(buildNotification("Preparing app vault download...", 0, true, 0L, 0, hasPaused = false, hasFailed = false))
         if (isForegroundPromoted) {
             observeEngine()
         } else {
@@ -72,9 +74,10 @@ class DownloadForegroundService : Service() {
         when (intent?.action) {
             ACTION_PAUSE_ALL -> engine.pauseAllActive()
             ACTION_RESUME_ALL -> engine.resumeAllPaused()
+            ACTION_RETRY_FAILED -> engine.retryAllFailed()
         }
         if (!isForegroundPromoted) {
-            isForegroundPromoted = promoteForeground(buildNotification("Preparing app vault download...", 0, true, 0L, 0))
+            isForegroundPromoted = promoteForeground(buildNotification("Preparing app vault download...", 0, true, 0L, 0, hasPaused = false, hasFailed = false))
             if (isForegroundPromoted) {
                 acquireLocks()
                 observeEngine()
@@ -93,12 +96,20 @@ class DownloadForegroundService : Service() {
         observerJob = scope.launch {
             engine.jobs.collectLatest { list ->
                 val activeJobs = list.filter { it.state.isServiceActive }
+                val pausedJobs = list.filter { it.state == DownloadState.PAUSED }
+                val failedJobs = list.filter { it.state == DownloadState.FAILED }
                 if (activeJobs.isEmpty()) {
                     // Brief startup/transition grace so QUEUED -> DETECTING or backup switch doesn't tear down the FGS mid-launch
                     if (stopGraceJob?.isActive != true) {
                         stopGraceJob = scope.launch {
                             kotlinx.coroutines.delay(1_200L)
-                            if (engine.jobs.value.none { it.state.isServiceActive }) {
+                            val latestList = engine.jobs.value
+                            if (latestList.none { it.state.isServiceActive }) {
+                                postIdleSummaryNotification(
+                                    pausedCount = latestList.count { it.state == DownloadState.PAUSED },
+                                    failedCount = latestList.count { it.state == DownloadState.FAILED },
+                                    lastFailedTitle = latestList.firstOrNull { it.state == DownloadState.FAILED }?.title
+                                )
                                 releaseLocks()
                                 isForegroundPromoted = false
                                 runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
@@ -110,6 +121,12 @@ class DownloadForegroundService : Service() {
                 }
                 stopGraceJob?.cancel()
                 stopGraceJob = null
+
+                // Clear any stale paused/failed summary banner once downloads resume
+                runCatching {
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    nm.cancel(STATUS_NOTIF_ID)
+                }
 
                 val running = activeJobs.filter { it.state.isRunning }.ifEmpty { activeJobs }
                 val now = System.currentTimeMillis()
@@ -125,10 +142,70 @@ class DownloadForegroundService : Service() {
                 else "Downloading ${running.size} items in app vault"
                 runCatching {
                     val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                    nm.notify(NOTIF_ID, buildNotification(title, pct, indeterminate, totalSpeed, running.size))
+                    nm.notify(
+                        NOTIF_ID,
+                        buildNotification(
+                            title = title,
+                            progressPct = pct,
+                            indeterminate = indeterminate,
+                            speedBps = totalSpeed,
+                            count = running.size,
+                            hasPaused = pausedJobs.isNotEmpty(),
+                            hasFailed = failedJobs.isNotEmpty()
+                        )
+                    )
                 }
             }
         }
+    }
+
+    private fun postIdleSummaryNotification(pausedCount: Int, failedCount: Int, lastFailedTitle: String?) {
+        if (pausedCount <= 0 && failedCount <= 0) return
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val openPi = PendingIntent.getActivity(
+            this,
+            201,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                action = ACTION_OPEN_DOWNLOADS
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val title = when {
+            failedCount > 0 && pausedCount > 0 -> "$failedCount failed · $pausedCount paused"
+            failedCount > 0 -> if (failedCount == 1 && !lastFailedTitle.isNullOrBlank()) "Failed: $lastFailedTitle" else "$failedCount downloads failed"
+            else -> "$pausedCount download${if (pausedCount == 1) "" else "s"} paused"
+        }
+        val body = when {
+            failedCount > 0 -> "Tap Retry to restart failed downloads"
+            else -> "Tap Resume to continue downloading"
+        }
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(if (failedCount > 0) android.R.drawable.stat_notify_error else android.R.drawable.stat_sys_download_done)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openPi)
+        if (pausedCount > 0) {
+            val resumePi = PendingIntent.getService(
+                this,
+                202,
+                Intent(this, DownloadForegroundService::class.java).apply { action = ACTION_RESUME_ALL },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(android.R.drawable.ic_media_play, "Resume All", resumePi)
+        }
+        if (failedCount > 0) {
+            val retryPi = PendingIntent.getService(
+                this,
+                203,
+                Intent(this, DownloadForegroundService::class.java).apply { action = ACTION_RETRY_FAILED },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(android.R.drawable.stat_notify_sync, "Retry Failed", retryPi)
+        }
+        runCatching { nm.notify(STATUS_NOTIF_ID, builder.build()) }
     }
 
     private fun buildNotification(
@@ -136,7 +213,9 @@ class DownloadForegroundService : Service() {
         progressPct: Int,
         indeterminate: Boolean,
         speedBps: Long,
-        count: Int
+        count: Int,
+        hasPaused: Boolean,
+        hasFailed: Boolean
     ): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -162,7 +241,7 @@ class DownloadForegroundService : Service() {
             if (speedBps > 0L) append(" · ${formatDownloadSpeed(speedBps)}")
             if (!indeterminate && count > 0) append(" · $progressPct%")
         }
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title)
             .setContentText(sub)
@@ -172,7 +251,25 @@ class DownloadForegroundService : Service() {
             .setContentIntent(openPi)
             .setProgress(100, progressPct, indeterminate)
             .addAction(android.R.drawable.ic_media_pause, "Pause All", pausePi)
-            .build()
+        if (hasPaused) {
+            val resumePi = PendingIntent.getService(
+                this,
+                103,
+                Intent(this, DownloadForegroundService::class.java).apply { action = ACTION_RESUME_ALL },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(android.R.drawable.ic_media_play, "Resume", resumePi)
+        }
+        if (hasFailed) {
+            val retryPi = PendingIntent.getService(
+                this,
+                104,
+                Intent(this, DownloadForegroundService::class.java).apply { action = ACTION_RETRY_FAILED },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(android.R.drawable.stat_notify_sync, "Retry", retryPi)
+        }
+        return builder.build()
     }
 
     private fun promoteForeground(notification: Notification): Boolean {

@@ -167,6 +167,19 @@ object StreamAcceleratorEngine {
         return snap.cooldownUntilMs > nowMs
     }
 
+    fun getHostHealthSnapshot(rawUrl: String): HostHealthSnapshot? {
+        val host = extractHostKey(rawUrl)
+        if (host.isBlank()) return null
+        return hostHealth[host]
+    }
+
+    fun isHostPersistentlyUnhealthy(rawUrl: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val snap = getHostHealthSnapshot(rawUrl) ?: return false
+        if (snap.cooldownUntilMs > nowMs) return true
+        val total = snap.successes + snap.failures
+        return total >= 4 && snap.successes == 0
+    }
+
     /**
      * Returns a sortable rank for addon/host scheduling (lower = faster & healthier).
      * Cooling-down hosts drop behind healthy ones instead of stalling Wave 0.
@@ -188,13 +201,23 @@ object StreamAcceleratorEngine {
     /**
      * Unified fast-start penalty for autoplay ranking (lower = starts sooner for everyone).
      * Balances real measured host health, circuit-breaker cooldowns, and link weight vs live network speed.
+     * High-seed P2P swarms can compete head-to-head in fastest-link-wins mode.
      */
     fun computeFastStartPenalty(
         source: StreamSource,
         throughputKbps: Long = StreamingPlaybackCacheManager.currentThroughputKbps
     ): Int {
         val cls = classifyStream(source)
-        if (cls == StreamClass.P2P_TORRENT) return 10_000
+        if (cls == StreamClass.P2P_TORRENT) {
+            val seeds = (source.seeders ?: 0).coerceAtLeast(0)
+            return when {
+                seeds >= 80 -> 90
+                seeds >= 30 -> 200
+                seeds >= 10 -> 380
+                seeds >= 3 -> 750
+                else -> 1_600
+            }
+        }
 
         var penalty = 0
         val host = extractHostKey(source.url)

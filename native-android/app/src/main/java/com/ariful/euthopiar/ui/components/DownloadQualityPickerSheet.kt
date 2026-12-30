@@ -179,10 +179,19 @@ fun buildCandidatesFromVariants(
 }
 
 fun buildCandidatesFromStreamSources(sources: List<StreamSource>): List<DownloadQualityCandidate> {
-    val valid = sources
+    val allValid = sources
         .filter { isDownloadableHttpUrl(it.url, it.isP2P) }
         .distinctBy { it.url.substringBefore('#').trim() }
-    if (valid.isEmpty()) return emptyList()
+    if (allValid.isEmpty()) return emptyList()
+    val healthyOnly = allValid.filter { src ->
+        val isP2pSrc = src.isP2P ||
+            src.url.startsWith("inbuilt-torrent://", true) ||
+            src.url.startsWith("magnet:", true) ||
+            src.url.contains("/api/torrent/stream", true)
+        src.isReachable != false &&
+            (isP2pSrc || !com.ariful.euthopiar.engine.StreamAcceleratorEngine.isHostPersistentlyUnhealthy(src.url))
+    }
+    val valid = healthyOnly.ifEmpty { allValid }
     val ranked = valid.mapIndexed { idx, src ->
         val isP2pSrc = src.isP2P ||
             src.url.startsWith("inbuilt-torrent://", true) ||
@@ -199,17 +208,27 @@ fun buildCandidatesFromStreamSources(sources: List<StreamSource>): List<Download
             else -> src.quality.ifBlank { if (isP2pSrc) "P2P" else "AUTO" }
         }
         val title = qualityLabelForRank(rank, src.quality.ifBlank { src.label.ifBlank { "Mirror ${idx + 1}" } })
+        val p2pTag = if (isP2pSrc) {
+            val s = src.seeders ?: 0
+            if (s > 0) "P2P · $s seeds" else "P2P"
+        } else {
+            null
+        }
         val detail = listOfNotNull(
             src.providerName.takeIf { it.isNotBlank() } ?: src.label.takeIf { it.isNotBlank() },
             src.audioLanguage.takeIf { it.isNotBlank() && !it.equals("Original", true) },
             src.sizeLabel?.takeIf { it.isNotBlank() },
-            if (isP2pSrc) "P2P" else src.format.uppercase().takeIf { it.isNotBlank() }
+            p2pTag ?: src.format.uppercase().takeIf { it.isNotBlank() },
+            src.responseMs?.takeIf { it > 0L }?.let { "${it}ms" }
         ).joinToString(" · ")
         val isRemux = src.url.contains("remux=1", true)
+        val healthPenalty = com.ariful.euthopiar.engine.StreamAcceleratorEngine.computeFastStartPenalty(src).coerceAtMost(4_000)
         val directPriority = (if (!isP2pSrc) 1 else 0) * 10000 +
             (if (!isRemux) 1 else 0) * 2000 +
+            (if (src.isReachable == true) 1 else 0) * 1200 +
             (if (src.isVerified) 1 else 0) * 500 +
-            rank
+            (if (isP2pSrc) (src.seeders ?: 0).coerceAtMost(500) * 4 else 0) +
+            rank - healthPenalty
         directPriority to DownloadQualityCandidate(
             id = "src_${idx}_${src.url.hashCode()}",
             label = title,

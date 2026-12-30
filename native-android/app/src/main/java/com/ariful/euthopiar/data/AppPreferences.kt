@@ -45,6 +45,19 @@ class AppPreferences(context: Context) {
         }
     }
 
+    fun getCacheFileAgeMs(fileName: String): Long {
+        return try {
+            val file = java.io.File(appContext.cacheDir, fileName)
+            if (file.exists() && file.length() > 0) {
+                (System.currentTimeMillis() - file.lastModified()).coerceAtLeast(0L)
+            } else {
+                Long.MAX_VALUE
+            }
+        } catch (_: Exception) {
+            Long.MAX_VALUE
+        }
+    }
+
     private val profileDataKeys = listOf(
         "watchlist_json",
         "continue_watching_json",

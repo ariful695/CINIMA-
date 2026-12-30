@@ -1210,6 +1210,11 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
     }
 
+    fun isCatalogCacheFresh(cacheKey: String, maxAgeMs: Long = 20L * 60L * 1000L): Boolean {
+        val age = prefs.getCacheFileAgeMs("catalog_$cacheKey.json")
+        return age in 0L..maxAgeMs && getCachedCatalogList(cacheKey).isNotEmpty()
+    }
+
     /**
      * Loads streaming provider catalogs directly from TMDB watch providers (Netflix=8, Prime=119/9,
      * Disney+=337, Apple TV+=350, Max=1899) with zero backend calls and instant cache persistence.

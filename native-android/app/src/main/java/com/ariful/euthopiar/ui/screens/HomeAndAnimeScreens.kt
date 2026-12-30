@@ -215,7 +215,7 @@ fun HomeScreen(
             trendingAnime.isEmpty() && crunchyrollAnime.isEmpty() && trendingToday.isEmpty() && popularSeries.isEmpty()
         )
     }
-    var pickedForYou by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var pickedForYou by remember { mutableStateOf(repository.getCachedCatalogList("home_picked_for_you")) }
     var recommendationReason by remember { mutableStateOf("Based on your anime & cinema activity") }
 
     val smartContinueWatching = remember(continueWatching) {
@@ -231,12 +231,15 @@ fun HomeScreen(
             if (animeRecs.first.size >= 4) {
                 pickedForYou = animeRecs.first
                 recommendationReason = animeRecs.second
+                repository.saveCatalogList("home_picked_for_you", animeRecs.first)
             } else {
                 val mixedRecs = loadPersonalizedRecommendations(repository, smartContinueWatching, animeOnly = false)
-                pickedForYou = (animeRecs.first + mixedRecs.first)
+                val merged = (animeRecs.first + mixedRecs.first)
                     .distinctBy { "${it.mediaType.value}:${it.id}" }
                     .take(18)
+                pickedForYou = merged
                 recommendationReason = if (animeRecs.first.isNotEmpty()) animeRecs.second else mixedRecs.second
+                if (merged.isNotEmpty()) repository.saveCatalogList("home_picked_for_you", merged)
             }
         } else {
             pickedForYou = emptyList()
@@ -246,9 +249,11 @@ fun HomeScreen(
     val context = LocalContext.current
 
     LaunchedEffect(Unit) {
+        // Smart stale-while-revalidate: keep fresh cached home shelves (< 20 min) instantly with zero redundant requests
+        val freshTtlMs = 20L * 60L * 1000L
         coroutineScope {
             // Wave 1: Hero & primary above-the-fold rows load first for fast time-to-first-frame
-            launch {
+            if (!repository.isCatalogCacheFresh("provider_283_tv", freshTtlMs)) launch {
                 val data = repository.getCrunchyrollAnimeSeries()
                 if (data.isNotEmpty()) {
                     crunchyrollAnime = data
@@ -270,7 +275,7 @@ fun HomeScreen(
                     }
                 }
             }
-            launch {
+            if (!repository.isCatalogCacheFresh("anime_trending", freshTtlMs)) launch {
                 val data = repository.getTrendingAnimeToday()
                 if (data.isNotEmpty()) {
                     trendingAnime = data
@@ -292,7 +297,7 @@ fun HomeScreen(
                     }
                 }
             }
-            launch {
+            if (!repository.isCatalogCacheFresh("trending_today", freshTtlMs)) launch {
                 val data = repository.getTrendingToday()
                 if (data.isNotEmpty()) {
                     trendingToday = data
@@ -314,14 +319,14 @@ fun HomeScreen(
                     }
                 }
             }
-            launch {
+            if (!repository.isCatalogCacheFresh("trending_movies", freshTtlMs)) launch {
                 val data = repository.getTrendingMovies()
                 if (data.isNotEmpty()) {
                     trendingMovies = data
                     isLoading = false
                 }
             }
-            launch {
+            if (!repository.isCatalogCacheFresh("popular_series", freshTtlMs)) launch {
                 val data = repository.getPopularTvSeries()
                 if (data.isNotEmpty()) {
                     popularSeries = data
@@ -329,35 +334,35 @@ fun HomeScreen(
                 }
             }
 
-            // Wave 2: Secondary anime, OTT platform, and regional shelves staggered briefly
-            kotlinx.coroutines.delay(160L)
-            launch {
+            // Wave 2: Secondary anime, OTT platform, and regional shelves staggered briefly (only if stale/missing)
+            kotlinx.coroutines.delay(140L)
+            if (!repository.isCatalogCacheFresh("provider_283_movie", freshTtlMs)) launch {
                 val data = repository.getCrunchyrollAnimeMovies()
                 if (data.isNotEmpty()) crunchyrollMovies = data
             }
-            launch {
+            if (!repository.isCatalogCacheFresh("anime_top", freshTtlMs)) launch {
                 val data = repository.getTopRatedAnime()
                 if (data.isNotEmpty()) {
                     topRatedAnime = data
                     isLoading = false
                 }
             }
-            launch {
+            if (!repository.isCatalogCacheFresh("anime_movies", freshTtlMs)) launch {
                 val data = repository.getPopularAnimeMovies()
                 if (data.isNotEmpty()) animeMovies = data
             }
-            launch {
+            if (!repository.isCatalogCacheFresh("anime_airing", freshTtlMs)) launch {
                 val data = repository.getAiringAnime()
                 if (data.isNotEmpty()) airingAnime = data
             }
-            launch {
+            if (!repository.isCatalogCacheFresh("top_rated", freshTtlMs)) launch {
                 val data = repository.getTopRatedMovies()
                 if (data.isNotEmpty()) {
                     topRated = data
                     isLoading = false
                 }
             }
-            launch {
+            if (!repository.isCatalogCacheFresh("provider_8_tv", freshTtlMs)) launch {
                 val data = repository.getStreamingProviderCatalog(
                     providerId = 8,
                     mediaType = MediaType.TV,
@@ -369,7 +374,7 @@ fun HomeScreen(
                     isLoading = false
                 }
             }
-            launch {
+            if (!repository.isCatalogCacheFresh("provider_119_movie", freshTtlMs)) launch {
                 val data = repository.getStreamingProviderCatalog(
                     providerId = 119,
                     mediaType = MediaType.MOVIE,
@@ -378,7 +383,7 @@ fun HomeScreen(
                 )
                 if (data.isNotEmpty()) primeCatalog = data
             }
-            launch {
+            if (!repository.isCatalogCacheFresh("provider_337_tv", freshTtlMs)) launch {
                 val data = repository.getStreamingProviderCatalog(
                     providerId = 337,
                     mediaType = MediaType.TV,
@@ -387,11 +392,11 @@ fun HomeScreen(
                 )
                 if (data.isNotEmpty()) disneyCatalog = data
             }
-            launch {
+            if (!repository.isCatalogCacheFresh("lang_hi", freshTtlMs)) launch {
                 val data = repository.getMoviesByLanguage("hi")
                 if (data.isNotEmpty()) hindiMovies = data
             }
-            launch {
+            if (!repository.isCatalogCacheFresh("lang_bn", freshTtlMs)) launch {
                 val data = repository.getMoviesByLanguage("bn")
                 if (data.isNotEmpty()) bengaliMovies = data
             }

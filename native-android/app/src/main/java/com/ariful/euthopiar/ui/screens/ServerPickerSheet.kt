@@ -388,8 +388,16 @@ private fun isP2pSource(source: StreamSource): Boolean =
 
 private fun autoplayTier(source: StreamSource): Int {
     val p2p = isP2pSource(source)
-    if (source.url.startsWith("stremio-lazy://yt|", true) || source.format.equals("youtube", true)) return 6 // YouTube strictly last (never auto-play ahead of real streams/remux/P2P)
-    if (p2p) return 5 // P2P Torrent is strictly Tier 5 (excluded from fast autoplay!)
+    if (source.url.startsWith("stremio-lazy://yt|", true) || source.format.equals("youtube", true)) return 6 // YouTube strictly last
+    if (p2p) {
+        val seeds = (source.seeders ?: 0).coerceAtLeast(0)
+        // Fastest-link-wins mode: well-seeded P2P torrents compete directly behind instant Tier 0/1 HTTP/HLS links
+        return when {
+            seeds >= 20 -> 1
+            seeds >= 8 -> 2
+            else -> 4
+        }
+    }
     val hay = "${source.providerName} ${source.id} ${source.url}".lowercase()
     val isStravoOrMoviebox = hay.contains("stravo") || hay.contains("hyper") || hay.contains("hakunaymatata")
     val directMp4 = isDirectMp4Source(source)
@@ -397,7 +405,7 @@ private fun autoplayTier(source: StreamSource): Int {
     val isRemux = source.url.contains("remux=1", ignoreCase = true)
     return when {
         isStravoOrMoviebox -> 4 // Demoted out of first-tier to late fallback behind all real direct providers
-        (directMp4 || isFastDirect) && !isRemux -> 0 // Any fastest direct MP4 or HLS CDN (Plavio, CNCVerse, DesiFlix, HdHub, Nuvio, etc.)
+        (directMp4 || isFastDirect) && !isRemux -> 0 // Fastest direct MP4 or HLS CDN
         source.isDirectPlayable && !isRemux -> 1 // Other direct HTTP playable stream
         !isRemux -> 2
         else -> 4 // Proxy remux fallback
@@ -878,6 +886,60 @@ private suspend fun resolveBestAutoplayStreamUncached(
                     }
                     probeJobs.add(pJob)
                 }
+
+                // Fastest-link-wins: race top high-seed P2P torrent(s) concurrently alongside direct probes!
+                val unprobedFastP2p = next.sources
+                    .filter { isP2pSource(it) && (it.seeders ?: 0) >= 12 && it.url.startsWith("inbuilt-torrent://", true) }
+                    .sortedByDescending { it.seeders ?: 0 }
+                    .take(2)
+                    .filter { src ->
+                        val key = src.url.trim()
+                        !probeCache.containsKey(key) && probeInFlight.add(key)
+                    }
+                if (unprobedFastP2p.isNotEmpty() && !winnerSignal.isCompleted) {
+                    val p2pRaceJob = launch(Dispatchers.IO) {
+                        val torrentEngine = runCatching {
+                            val appCtx = com.ariful.euthopiar.AvoApplication.appContextOrNull()
+                            if (appCtx != null) AvoRepository.torrentEngine(appCtx) else null
+                        }.getOrNull() ?: return@launch
+                        unprobedFastP2p.forEach { src ->
+                            launch(Dispatchers.IO) {
+                                try {
+                                    val parsed = torrentEngine.parseInbuiltTorrentUrl(src.url) ?: return@launch
+                                    val t0 = System.nanoTime()
+                                    torrentEngine.startPrepare(
+                                        rawInfoHash = parsed.first,
+                                        extraTrackers = parsed.third.third,
+                                        fileIdxParam = parsed.second,
+                                        season = parsed.third.first,
+                                        episode = parsed.third.second,
+                                        prebufferMb = 3
+                                    )
+                                    val deadline = System.currentTimeMillis() + 6_500L
+                                    while (!winnerSignal.isCompleted && System.currentTimeMillis() < deadline) {
+                                        val st = torrentEngine.getStatus(parsed.first, parsed.second, parsed.third.first, parsed.third.second)
+                                        if (st.readyToPlay || (st.ready && st.headReady && st.tailReady && st.prebufferedBytes >= st.minReadyBytes)) {
+                                            val elapsed = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
+                                            // Tiny tie-breaker so an instant direct hit arriving together still wins cleanly
+                                            kotlinx.coroutines.delay(120L)
+                                            val won = src.copy(isReachable = true, responseMs = elapsed, pingMs = elapsed)
+                                            probeCache[src.url.trim()] = won
+                                            winnerSignal.complete(won)
+                                            break
+                                        }
+                                        kotlinx.coroutines.delay(100L)
+                                    }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Throwable) {
+                                } finally {
+                                    probeInFlight.remove(src.url.trim())
+                                }
+                            }
+                        }
+                    }
+                    probeJobs.add(p2pRaceJob)
+                }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -1022,6 +1084,7 @@ fun ServerPickerSheet(
     var selectedLanguage by remember(target) { mutableStateOf("All") }
     var activeTypeFilter by remember(target) { mutableStateOf("All") }
     var activeQualityFilter by remember(target) { mutableStateOf("All") }
+    var hideDeadServers by remember(target) { mutableStateOf(true) }
     var refreshSeed by remember(target) { mutableIntStateOf(0) }
 
     LaunchedEffect(target, refreshSeed) {
@@ -1092,8 +1155,16 @@ fun ServerPickerSheet(
         }
         counts
     }
-    val filteredSources = remember(sources, selectedLanguage, activeTypeFilter, activeQualityFilter, preferredQuality) {
+    val deadOrBrokenCount = remember(sources) {
+        sources.count { src ->
+            src.isReachable == false || (!isP2pSource(src) && StreamAcceleratorEngine.isHostPersistentlyUnhealthy(src.url))
+        }
+    }
+    val filteredSources = remember(sources, selectedLanguage, activeTypeFilter, activeQualityFilter, preferredQuality, hideDeadServers) {
         sources.filter { src ->
+            val isDeadOrUnhealthy = src.isReachable == false ||
+                (!isP2pSource(src) && StreamAcceleratorEngine.isHostPersistentlyUnhealthy(src.url))
+            val healthOk = !hideDeadServers || !isDeadOrUnhealthy || activeTypeFilter == "P2P"
             val langOk = when (selectedLanguage) {
                 "All" -> true
                 "Dual Audio" -> (src.audioLanguage.contains("dual", true) || src.audioLanguage.contains("/", true) || src.label.contains("dual", true)) &&
@@ -1115,7 +1186,7 @@ fun ServerPickerSheet(
                 "480p" -> q.contains("480") || q.contains("SD")
                 else -> true
             }
-            langOk && typeOk && qualityOk
+            healthOk && langOk && typeOk && qualityOk
         }.let { sortSourcesLikeWebsite(it, target.item.title, selectedLanguage, preferredQuality) }
     }
 
@@ -1302,17 +1373,36 @@ fun ServerPickerSheet(
                     }
                 }
 
-                if (subtitles.isNotEmpty()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(Icons.Rounded.Subtitles, null, tint = AvoColors.TextSecondary, modifier = Modifier.size(14.dp))
-                        Text(
-                            text = "${subtitles.size} subs",
-                            color = AvoColors.TextSecondary,
-                            fontSize = 11.5.sp
-                        )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (deadOrBrokenCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (hideDeadServers) Color(0xFF1F2937) else Color(0xFF7F1D1D).copy(alpha = 0.45f))
+                                .border(1.dp, AvoColors.GlassBorder, RoundedCornerShape(8.dp))
+                                .clickable { hideDeadServers = !hideDeadServers }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = if (hideDeadServers) "Show $deadOrBrokenCount dead" else "Hide dead ($deadOrBrokenCount)",
+                                color = Color(0xFFCBD5E1),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    if (subtitles.isNotEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Rounded.Subtitles, null, tint = AvoColors.TextSecondary, modifier = Modifier.size(14.dp))
+                            Text(
+                                text = "${subtitles.size} subs",
+                                color = AvoColors.TextSecondary,
+                                fontSize = 11.5.sp
+                            )
+                        }
                     }
                 }
             }

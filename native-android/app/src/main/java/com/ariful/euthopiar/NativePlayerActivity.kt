@@ -207,6 +207,8 @@ import com.ariful.euthopiar.data.LiveEventItem
 import com.ariful.euthopiar.data.ServerPickerTarget
 import com.ariful.euthopiar.data.StreamSource
 import com.ariful.euthopiar.ui.screens.resolveBestAutoplayStream
+import com.ariful.euthopiar.ui.screens.triggerAutoplayPrefetch
+import com.ariful.euthopiar.downloads.UniversalDownloadEngine
 import com.ariful.euthopiar.audio.AudioFxManager
 import com.ariful.euthopiar.audio.SharedAudioFxPanel
 import com.ariful.euthopiar.data.LiveDrmConfig
@@ -428,6 +430,8 @@ class NativePlayerActivity : AppCompatActivity() {
     private var uiNextEpCountdownSec by mutableIntStateOf(10)
     private var nextEpCancelled = false
     private var nextEpLaunched = false
+    private var nextEpPreloadTriggered = false
+    private var nextEpPreloadJob: Job? = null
     private var nextEpCountdownAccumMs = 0L
     private var lastTickerElapsedMs = 0L
 
@@ -748,8 +752,19 @@ class NativePlayerActivity : AppCompatActivity() {
                         }
                     }
 
-                    // In-player 10-second Next Episode Auto-Countdown card near end of TV/anime episode
+                    // Preload next episode streams & optionally auto-download it while watching (50% mark or last 3 minutes)
                     val remainingMs = if (uiDurationMs > 0L) (uiDurationMs - uiCurrentPosMs).coerceAtLeast(0L) else Long.MAX_VALUE
+                    if (isEpisode &&
+                        !isOfflinePlayback &&
+                        !nextEpPreloadTriggered &&
+                        uiDurationMs > 180_000L &&
+                        (uiCurrentPosMs >= uiDurationMs / 2L || remainingMs <= 180_000L)
+                    ) {
+                        nextEpPreloadTriggered = true
+                        preloadNextEpisodeInBackground()
+                    }
+
+                    // In-player 10-second Next Episode Auto-Countdown card near end of TV/anime episode
                     val inNextWindow = isEpisode &&
                         !uiPipMode &&
                         !nextEpCancelled &&
@@ -8283,12 +8298,100 @@ class NativePlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun preloadNextEpisodeInBackground() {
+        if (episodeNumber <= 0 || seasonNumber <= 0 || mediaId <= 0) return
+        val nextEp = episodeNumber + 1
+        val dlEngine = runCatching { UniversalDownloadEngine.getInstance(applicationContext) }.getOrNull()
+        // Skip network preload if next episode is already completely downloaded locally
+        if (dlEngine?.findCompletedEpisodeFile(mediaId, seasonNumber, nextEp) != null) return
+
+        val nextTarget = ServerPickerTarget(
+            item = com.ariful.euthopiar.data.MediaItem(
+                id = mediaId,
+                mediaType = MediaType.from(mediaTypeRaw),
+                title = mediaTitle,
+                posterPath = posterPath,
+                backdropPath = backdropPath,
+                releaseDate = mediaReleaseDate.orEmpty(),
+                originalLanguage = intent.getStringExtra("EXTRA_ORIGINAL_LANGUAGE").orEmpty().ifBlank { "en" },
+                imdbId = mediaImdbId?.takeIf { it.startsWith("tt", true) },
+                genreIds = intent.getIntegerArrayListExtra("EXTRA_GENRE_IDS")?.toList().orEmpty()
+            ),
+            seasonNumber = seasonNumber,
+            episodeNumber = nextEp,
+            episodeTitle = "$mediaTitle · S${seasonNumber}E$nextEp",
+            initialTimeSec = 0L
+        )
+        runCatching {
+            triggerAutoplayPrefetch(lazyLiveRepository, nextTarget, uiPreferredQualityPref)
+        }
+
+        val autoDownloadEnabled = runCatching { prefs.getSettingBoolean("auto_download_next_ep", true) }.getOrDefault(true)
+        if (!autoDownloadEnabled || dlEngine == null) return
+        if (dlEngine.hasActiveOrCompletedEpisode(mediaId, seasonNumber, nextEp)) return
+
+        nextEpPreloadJob?.cancel()
+        nextEpPreloadJob = lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val collected = mutableListOf<StreamSource>()
+                try {
+                    withTimeoutOrNull(12_000L) {
+                        lazyLiveRepository.resolveStreamsProgressive(nextTarget).collect { batch ->
+                            if (batch.sources.isNotEmpty()) {
+                                val shouldStopEarly = synchronized(collected) {
+                                    val existingUrls = collected.mapTo(HashSet()) { it.url }
+                                    batch.sources.forEach { src ->
+                                        if (existingUrls.add(src.url)) collected.add(src)
+                                    }
+                                    val hasDirect = collected.any {
+                                        !it.isP2P &&
+                                            !it.url.startsWith("inbuilt-torrent://", true) &&
+                                            !it.url.startsWith("magnet:", true) &&
+                                            !it.format.equals("youtube", true) &&
+                                            it.isReachable != false
+                                    }
+                                    hasDirect && collected.size >= 4
+                                }
+                                // Stop early once we have healthy direct/P2P candidates to avoid burning bandwidth while streaming
+                                if (shouldStopEarly) {
+                                    throw CancellationException("enough_candidates")
+                                }
+                            }
+                        }
+                    }
+                } catch (c: CancellationException) {
+                    if (c.message != "enough_candidates") throw c
+                }
+                val snapshot = synchronized(collected) { collected.toList() }
+                if (snapshot.isNotEmpty()) {
+                    dlEngine.autoEnqueueNextEpisodeDownload(
+                        mediaId = mediaId,
+                        mediaType = MediaType.from(mediaTypeRaw),
+                        mediaTitle = mediaTitle,
+                        season = seasonNumber,
+                        nextEpisode = nextEp,
+                        candidates = snapshot,
+                        posterPath = posterPath,
+                        backdropPath = backdropPath
+                    )
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     private fun launchNextEpisode() {
         if (nextEpLaunched || episodeNumber <= 0 || seasonNumber <= 0) return
         nextEpLaunched = true
+        nextEpPreloadJob?.cancel()
         uiShowNextEpCard = false
         saveCurrentProgress()
         val nextEp = episodeNumber + 1
+        val localNextFile = runCatching {
+            UniversalDownloadEngine.getInstance(applicationContext).findCompletedEpisodeFile(mediaId, seasonNumber, nextEp)
+        }.getOrNull()
         val nextIntent = Intent(this, NativePlayerActivity::class.java).apply {
             putExtra("EXTRA_MEDIA_ID", mediaId)
             putExtra("EXTRA_MEDIA_TYPE", mediaTypeRaw)
@@ -8300,7 +8403,16 @@ class NativePlayerActivity : AppCompatActivity() {
             putExtra("EXTRA_BACKDROP_PATH", backdropPath)
             putExtra("EXTRA_SEASON_NUM", seasonNumber)
             putExtra("EXTRA_EPISODE_NUM", nextEp)
-            putExtra("EXTRA_PROVIDER_DISCOVERY", true)
+            if (localNextFile != null) {
+                putExtra("EXTRA_URL", localNextFile.toURI().toString())
+                putExtra("EXTRA_FORMAT", localNextFile.extension.lowercase(Locale.ROOT).ifBlank { "mp4" })
+                putExtra("EXTRA_IS_OFFLINE", true)
+                putExtra("EXTRA_SKIP_BG_DISCOVERY", true)
+                putExtra("EXTRA_PROVIDER_DISCOVERY", false)
+                putExtra("EXTRA_PROVIDER_NAME", "Offline Download")
+            } else {
+                putExtra("EXTRA_PROVIDER_DISCOVERY", true)
+            }
             putExtra("EXTRA_PREFERRED_QUALITY", uiPreferredQualityPref)
         }
         try {
