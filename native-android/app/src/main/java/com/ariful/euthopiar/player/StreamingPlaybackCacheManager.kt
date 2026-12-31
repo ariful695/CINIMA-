@@ -24,15 +24,19 @@ import java.io.RandomAccessFile
 import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Prebuffering, disk SimpleCache, shared BandwidthMeter & RAM-aware ExoPlayer LoadControl manager:
- * - Persistent LRU stream_cache (64MB-350MB) initialized off main thread for zero-jank launch
+ * - Persistent LRU stream_cache (64MB-2GB) initialized off main thread for zero-jank launch
  * - Shared DefaultBandwidthMeter so HLS/DASH starts on the optimal bitrate immediately
- * - Fast-start DefaultLoadControl (450ms VOD / 250ms Live) with deep sustained buffer
- * - Recursive HLS prewarming + exact Resume Moment downloading (HLS segments into SimpleCache & MP4/MKV byte slices on disk)
+ * - Fast-start DefaultLoadControl (240ms VOD / 240ms Live) with deep sustained buffer
+ * - Parallel multi-part preloading: progressive MP4/MKV fetches concurrent head/ahead/tail byte ranges
+ *   and HLS fetches variant playlist + init + first segments concurrently into SimpleCache
  */
 @OptIn(UnstableApi::class)
 object StreamingPlaybackCacheManager {
@@ -42,12 +46,13 @@ object StreamingPlaybackCacheManager {
     private const val DEFAULT_CACHE_SIZE_BYTES = 512L * 1024L * 1024L
     private const val MOMENT_MAX_AGE_MS = 4L * 60L * 60L * 1000L
     private const val PREWARM_DEDUP_MS = 60_000L
-    private const val MOMENT_PREFETCH_COOLDOWN_MS = 120_000L
-    private const val MAX_MOMENT_FOLDERS = 16
+    private const val MOMENT_PREFETCH_COOLDOWN_MS = 90_000L
+    private const val MAX_MOMENT_FOLDERS = 24
     private const val PROGRESSIVE_HEAD_TAIL_BYTES = 1024 * 1024
+    private const val PROGRESSIVE_PART_CHUNK_BYTES = 1536 * 1024 // 1.5MB parallel ahead part
     private const val PROGRESSIVE_MOMENT_SLICE_BYTES = 2560 * 1024
-    private const val CONTINUATION_PREFETCH_BYTES = 768 * 1024
-    private const val DEFAULT_INITIAL_BITRATE_ESTIMATE = 2_500_000L
+    private const val CONTINUATION_PREFETCH_BYTES = 2048 * 1024 // 2MB rolling ahead buffer
+    private const val DEFAULT_INITIAL_BITRATE_ESTIMATE = 3_500_000L
 
     @Volatile
     private var configuredMaxCacheSizeBytes: Long = DEFAULT_CACHE_SIZE_BYTES
@@ -61,7 +66,7 @@ object StreamingPlaybackCacheManager {
     @Volatile
     private var sharedBandwidthMeter: DefaultBandwidthMeter? = null
 
-    private val prebufferWarmExecutor = Executors.newFixedThreadPool(2) { r ->
+    private val prebufferWarmExecutor = Executors.newFixedThreadPool(6) { r ->
         Thread(r, "StreamWarm").apply { isDaemon = true }
     }
     private val maintenanceExecutor = Executors.newSingleThreadExecutor { r ->
@@ -73,6 +78,7 @@ object StreamingPlaybackCacheManager {
     private val recentPrewarms = ConcurrentHashMap<String, Long>()
     private val recentMomentPrefetches = ConcurrentHashMap<String, Pair<Long, Long>>() // urlKey -> (resumeMs, atMs)
     private val momentMemoryIndex = ConcurrentHashMap<String, MomentDiskEntry>()
+    private val preloadedPartsKeys = ConcurrentHashMap.newKeySet<String>()
     private val lastTransferBytes = AtomicLong(0L)
     private val lastTransferWindowMs = AtomicLong(System.currentTimeMillis())
 
@@ -272,6 +278,15 @@ object StreamingPlaybackCacheManager {
         return digest.take(16).joinToString("") { "%02x".format(it) }
     }
 
+    fun hasPreloadedParts(rawUrl: String): Boolean {
+        if (!rawUrl.startsWith("http", true)) return false
+        val key = canonicalMomentKey(rawUrl)
+        if (preloadedPartsKeys.contains(key)) return true
+        val mem = momentMemoryIndex[key] ?: return false
+        val totalSliceBytes = mem.slices.sumOf { (it.endExclusive - it.start).coerceAtLeast(0L) }
+        return mem.slices.size >= 2 || totalSliceBytes >= 512L * 1024L
+    }
+
     private fun loadMomentDiskEntry(context: Context, urlStr: String): MomentDiskEntry? {
         if (PlayerPlaybackNetworking.isStreamUrlLikelyExpired(urlStr)) return null
         val key = canonicalMomentKey(urlStr)
@@ -402,16 +417,7 @@ object StreamingPlaybackCacheManager {
                 try {
                     val entry = loadMomentDiskEntry(context, urlStr)
                     if (entry != null && currentPosition < entry.totalLength) {
-                        val matchingSlice = entry.slices.firstOrNull {
-                            currentPosition >= it.start && currentPosition < it.endExclusive
-                        }
-                        if (matchingSlice != null && matchingSlice.file.exists()) {
-                            val raf = RandomAccessFile(matchingSlice.file, "r")
-                            val seekOffset = (currentPosition - matchingSlice.start).coerceAtLeast(0L)
-                            raf.seek(seekOffset)
-                            activeRaf = raf
-                            activeSliceEnd = matchingSlice.endExclusive
-                            activeEntry = entry
+                        if (openDiskSliceAtCurrentPosition(entry, urlStr, dataSpec.httpRequestHeaders)) {
                             val availTotal = (entry.totalLength - currentPosition).coerceAtLeast(0L)
                             val resolved = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
                                 minOf(dataSpec.length, availTotal)
@@ -419,15 +425,6 @@ object StreamingPlaybackCacheManager {
                                 availTotal
                             }
                             bytesRemaining = resolved
-                            // Warm TLS/TCP + continuation bytes asynchronously so boundary crossing has zero stall
-                            if (activeSliceEnd < entry.totalLength) {
-                                triggerContinuationPrefetch(
-                                    urlStr = urlStr,
-                                    specHeaders = dataSpec.httpRequestHeaders,
-                                    rangeStart = activeSliceEnd,
-                                    totalLength = entry.totalLength
-                                )
-                            }
                             return resolved
                         }
                     }
@@ -440,32 +437,79 @@ object StreamingPlaybackCacheManager {
             return upstream.open(dataSpec)
         }
 
+        private fun openDiskSliceAtCurrentPosition(
+            entry: MomentDiskEntry,
+            urlStr: String,
+            specHeaders: Map<String, String>
+        ): Boolean {
+            if (currentPosition >= entry.totalLength) return false
+            val matchingSlice = entry.slices.firstOrNull {
+                currentPosition >= it.start && currentPosition < it.endExclusive
+            } ?: return false
+            if (!matchingSlice.file.exists()) return false
+            val raf = RandomAccessFile(matchingSlice.file, "r")
+            val seekOffset = (currentPosition - matchingSlice.start).coerceAtLeast(0L)
+            raf.seek(seekOffset)
+            activeRaf = raf
+            activeSliceEnd = matchingSlice.endExclusive
+            activeEntry = entry
+
+            // Find the earliest uncovered gap ahead of cached contiguous slices so continuation prefetches beyond preloaded parts
+            var uncoveredStart = activeSliceEnd
+            var guard = 0
+            while (uncoveredStart < entry.totalLength && guard < entry.slices.size) {
+                val nextContiguous = entry.slices.firstOrNull {
+                    uncoveredStart >= it.start && uncoveredStart < it.endExclusive
+                } ?: break
+                uncoveredStart = nextContiguous.endExclusive
+                guard++
+            }
+            if (uncoveredStart < entry.totalLength) {
+                triggerContinuationPrefetch(
+                    urlStr = urlStr,
+                    specHeaders = specHeaders,
+                    rangeStart = uncoveredStart,
+                    totalLength = entry.totalLength
+                )
+            }
+            return true
+        }
+
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
             if (length == 0) return 0
             if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
 
-            val raf = activeRaf
-            if (raf != null && currentPosition < activeSliceEnd) {
-                try {
-                    val sliceAvail = (activeSliceEnd - currentPosition).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-                    val maxRead = if (bytesRemaining > 0L) {
-                        minOf(length, sliceAvail, bytesRemaining.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
-                    } else {
-                        minOf(length, sliceAvail)
-                    }
-                    if (maxRead > 0) {
-                        val n = raf.read(buffer, offset, maxRead)
-                        if (n > 0) {
-                            currentPosition += n
-                            if (bytesRemaining > 0L) bytesRemaining -= n
-                            return n
+            while (activeRaf != null || (!upstreamOpened && activeEntry != null)) {
+                val raf = activeRaf
+                if (raf != null && currentPosition < activeSliceEnd) {
+                    try {
+                        val sliceAvail = (activeSliceEnd - currentPosition).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                        val maxRead = if (bytesRemaining > 0L) {
+                            minOf(length, sliceAvail, bytesRemaining.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                        } else {
+                            minOf(length, sliceAvail)
                         }
+                        if (maxRead > 0) {
+                            val n = raf.read(buffer, offset, maxRead)
+                            if (n > 0) {
+                                currentPosition += n
+                                if (bytesRemaining > 0L) bytesRemaining -= n
+                                return n
+                            }
+                        }
+                    } catch (_: Throwable) {
                     }
-                } catch (_: Throwable) {
-                    // Fall through cleanly to continuation buffer or upstream socket if cached slice read fails
                 }
                 closeLocalOnly()
                 if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
+                val entry = activeEntry
+                val urlStr = currentSpec?.uri?.toString().orEmpty()
+                if (entry != null && urlStr.isNotEmpty() &&
+                    openDiskSliceAtCurrentPosition(entry, urlStr, currentSpec?.httpRequestHeaders.orEmpty())
+                ) {
+                    continue
+                }
+                break
             }
 
             // Consume asynchronously pre-warmed continuation bytes before opening upstream Range socket
@@ -486,6 +530,16 @@ object StreamingPlaybackCacheManager {
                         if (bytesRemaining > 0L) bytesRemaining -= maxCopy
                         if (continuationReadPos >= prefetched.size) {
                             continuationData = null
+                            val spec = currentSpec
+                            val entry = activeEntry
+                            if (spec != null && entry != null && currentPosition < entry.totalLength) {
+                                triggerContinuationPrefetch(
+                                    urlStr = spec.uri.toString(),
+                                    specHeaders = spec.httpRequestHeaders,
+                                    rangeStart = currentPosition,
+                                    totalLength = entry.totalLength
+                                )
+                            }
                         }
                         return maxCopy
                     }
@@ -584,9 +638,9 @@ object StreamingPlaybackCacheManager {
             isLive -> 20_000
             else -> (bufferMbPref * 1_100).coerceIn(50_000, 90_000)
         }
-        val startupMs = if (startupPrebufferSeconds <= 1) 350 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
-        val playStartMs = if (isLive) 300 else startupMs
-        val rebufferMs = if (isLive) 900 else (playStartMs + 950).coerceIn(1_200, 2_200)
+        val startupMs = if (startupPrebufferSeconds <= 1) 240 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
+        val playStartMs = if (isLive) 240 else startupMs
+        val rebufferMs = if (isLive) 850 else (playStartMs + 900).coerceIn(1_100, 2_000)
 
         return DefaultLoadControl.Builder()
             .setTargetBufferBytes(targetBufferBytes)
@@ -696,9 +750,197 @@ object StreamingPlaybackCacheManager {
     }
 
     /**
+     * Maximum-speed parallel multi-part preloader for direct VOD streams:
+     * - Fetches Head Part 0 (0..1MB) first to learn content-length & manifest vs binary container.
+     * - For Progressive MP4/MKV: fires concurrent HTTP Range downloads across parallel sockets
+     *   (Part 1: 1MB..2.5MB, Part 2: 2.5MB..4MB, Tail 1MB for moov atom, and optional resume slice),
+     *   saving all chunks into lock-free `resume_moments` disk cache so playback opens in <1ms and rolls across parts cleanly.
+     * - For HLS/Disguised-HLS: resolves variant + init map and downloads up to 4 initial media segments in parallel into SimpleCache.
+     */
+    fun prebufferFastDirectMultiPartAsync(
+        context: Context,
+        rawUrl: String,
+        headers: Map<String, String> = emptyMap(),
+        isHeavyHint: Boolean = false,
+        resumeMs: Long = 0L,
+        durationMs: Long = 0L,
+        allowDuringPlayback: Boolean = false,
+        onComplete: ((Boolean) -> Unit)? = null
+    ) {
+        if (!allowDuringPlayback && shouldDeferBackgroundWarmup()) {
+            onComplete?.invoke(false)
+            return
+        }
+        val (cleanUrl, merged) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, headers)
+        if (!cleanUrl.startsWith("http", true)) {
+            onComplete?.invoke(false)
+            return
+        }
+        if (cleanUrl.contains("/api/torrent/stream", true) ||
+            cleanUrl.startsWith("inbuilt-torrent://", true) ||
+            cleanUrl.contains("127.0.0.1:", true) ||
+            cleanUrl.contains("remux=1", true)
+        ) {
+            onComplete?.invoke(false)
+            return
+        }
+
+        val urlKey = canonicalMomentKey(cleanUrl)
+        val now = System.currentTimeMillis()
+        recentMomentPrefetches[urlKey]?.let { (prevResume, prevAt) ->
+            if (now - prevAt < MOMENT_PREFETCH_COOLDOWN_MS &&
+                kotlin.math.abs(resumeMs - prevResume) < 60_000L &&
+                preloadedPartsKeys.contains(urlKey)
+            ) {
+                onComplete?.invoke(true)
+                return
+            }
+        }
+        recentMomentPrefetches[urlKey] = resumeMs to now
+
+        val appCtx = context.applicationContext
+        prebufferWarmExecutor.execute {
+            if (!allowDuringPlayback && shouldDeferBackgroundWarmup()) {
+                onComplete?.invoke(false)
+                return@execute
+            }
+            var success = false
+            try {
+                val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(merged)
+                val headProbe = downloadHttpRange(cleanUrl, safeHeaders, 0L, PROGRESSIVE_HEAD_TAIL_BYTES)
+                if (headProbe == null) {
+                    onComplete?.invoke(false)
+                    return@execute
+                }
+                val (totalLength, headBytes) = headProbe
+                if (headBytes.isEmpty()) {
+                    onComplete?.invoke(false)
+                    return@execute
+                }
+
+                val prefix = String(headBytes, 0, minOf(headBytes.size, 64), Charsets.US_ASCII)
+                    .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+                if (prefix.startsWith("#EXTM3U", ignoreCase = true)) {
+                    success = cacheHlsMomentIntoSimpleCache(
+                        context = appCtx,
+                        playlistUrl = cleanUrl,
+                        safeHeaders = safeHeaders,
+                        initialText = String(headBytes, Charsets.UTF_8),
+                        resumeMs = resumeMs,
+                        parallelSegments = 4,
+                        allowDuringPlayback = allowDuringPlayback
+                    )
+                    if (success) preloadedPartsKeys.add(urlKey)
+                    onComplete?.invoke(success)
+                    return@execute
+                }
+                if (prefix.contains("<MPD", ignoreCase = true)) {
+                    onComplete?.invoke(false)
+                    return@execute
+                }
+
+                if (totalLength <= 0L) {
+                    onComplete?.invoke(false)
+                    return@execute
+                }
+
+                val rootDir = File(appCtx.cacheDir, "resume_moments")
+                if (!rootDir.exists()) rootDir.mkdirs()
+                val entryDir = File(rootDir, urlKey)
+                if (!entryDir.exists()) entryDir.mkdirs()
+
+                val slices = java.util.Collections.synchronizedList(mutableListOf<CachedByteSlice>())
+                val headFile = File(entryDir, "part0_head.bin")
+                headFile.writeBytes(headBytes)
+                slices.add(CachedByteSlice(0L, headBytes.size.toLong(), headFile))
+
+                // Prepare parallel Range part descriptors: Ahead Part 1, Ahead Part 2, Optional Part 3 (heavy), Tail, and Resume Moment
+                data class RangePartJob(val name: String, val start: Long, val len: Int)
+                val partJobs = mutableListOf<RangePartJob>()
+
+                val part1Start = headBytes.size.toLong()
+                if (totalLength > part1Start + 131_072L) {
+                    val part1Len = minOf(PROGRESSIVE_PART_CHUNK_BYTES.toLong(), totalLength - part1Start).toInt()
+                    if (part1Len > 0) partJobs.add(RangePartJob("part1_ahead.bin", part1Start, part1Len))
+                }
+                val part2Start = part1Start + PROGRESSIVE_PART_CHUNK_BYTES.toLong()
+                if (totalLength > part2Start + 262_144L) {
+                    val part2Len = minOf(PROGRESSIVE_PART_CHUNK_BYTES.toLong(), totalLength - part2Start).toInt()
+                    if (part2Len > 0) partJobs.add(RangePartJob("part2_ahead.bin", part2Start, part2Len))
+                }
+                val part3Start = part2Start + PROGRESSIVE_PART_CHUNK_BYTES.toLong()
+                if (isHeavyHint && totalLength > part3Start + 524_288L) {
+                    val part3Len = minOf(PROGRESSIVE_PART_CHUNK_BYTES.toLong(), totalLength - part3Start).toInt()
+                    if (part3Len > 0) partJobs.add(RangePartJob("part3_ahead.bin", part3Start, part3Len))
+                }
+                val tailMinOffset = part3Start + PROGRESSIVE_HEAD_TAIL_BYTES
+                if (totalLength > maxOf(PROGRESSIVE_HEAD_TAIL_BYTES * 2L, tailMinOffset)) {
+                    val tailStart = (totalLength - PROGRESSIVE_HEAD_TAIL_BYTES).coerceAtLeast(headBytes.size.toLong())
+                    if (partJobs.none { tailStart >= it.start && tailStart < it.start + it.len }) {
+                        partJobs.add(RangePartJob("tail.bin", tailStart, PROGRESSIVE_HEAD_TAIL_BYTES))
+                    }
+                }
+                if (resumeMs >= 2_000L && durationMs >= 10_000L && totalLength > PROGRESSIVE_HEAD_TAIL_BYTES * 3L) {
+                    val ratio = (resumeMs.toDouble() / durationMs.toDouble()).coerceIn(0.0, 0.99)
+                    val estStart = ((totalLength * ratio).toLong() - (192L * 1024L))
+                        .coerceIn(headBytes.size.toLong(), (totalLength - 65_536L).coerceAtLeast(headBytes.size.toLong()))
+                    partJobs.add(RangePartJob("moment.bin", estStart, PROGRESSIVE_MOMENT_SLICE_BYTES))
+                }
+
+                if (partJobs.isNotEmpty() && (allowDuringPlayback || !shouldDeferBackgroundWarmup())) {
+                    val latch = CountDownLatch(partJobs.size)
+                    partJobs.forEach { job ->
+                        prebufferWarmExecutor.execute {
+                            try {
+                                if (!allowDuringPlayback && shouldDeferBackgroundWarmup()) return@execute
+                                downloadHttpRange(cleanUrl, safeHeaders, job.start, job.len)?.let { (_, partBytes) ->
+                                    if (partBytes.isNotEmpty()) {
+                                        val partFile = File(entryDir, job.name)
+                                        partFile.writeBytes(partBytes)
+                                        slices.add(CachedByteSlice(job.start, job.start + partBytes.size, partFile))
+                                    }
+                                }
+                            } catch (_: Throwable) {
+                            } finally {
+                                latch.countDown()
+                            }
+                        }
+                    }
+                    latch.await(9L, TimeUnit.SECONDS)
+                }
+
+                val sortedSlices = synchronized(slices) { slices.sortedBy { it.start } }
+                val metaContent = buildString {
+                    appendLine(totalLength)
+                    sortedSlices.forEach { s ->
+                        appendLine("${s.file.name}:${s.start}:${s.endExclusive - s.start}")
+                    }
+                }
+                File(entryDir, "meta.txt").writeText(metaContent)
+                momentMemoryIndex[urlKey] = MomentDiskEntry(totalLength, sortedSlices, System.currentTimeMillis())
+                preloadedPartsKeys.add(urlKey)
+                success = true
+
+                // Prune oldest moment folders beyond MAX_MOMENT_FOLDERS
+                val allDirs = rootDir.listFiles()?.filter { it.isDirectory }?.sortedByDescending { it.lastModified() }.orEmpty()
+                if (allDirs.size > MAX_MOMENT_FOLDERS) {
+                    allDirs.drop(MAX_MOMENT_FOLDERS).forEach { staleDir ->
+                        momentMemoryIndex.remove(staleDir.name)
+                        preloadedPartsKeys.remove(staleDir.name)
+                        runCatching { staleDir.deleteRecursively() }
+                    }
+                }
+            } catch (_: Throwable) {
+            } finally {
+                onComplete?.invoke(success)
+            }
+        }
+    }
+
+    /**
      * Downloads and persists the playback moment for the captured stream when the active player is NOT downloading:
-     * - For HLS: locates the exact variant + #EXTINF segment covering resumeMs and writes playlist + init + 1 upcoming segment into SimpleCache.
-     * - For progressive MP4/MKV: stores container head (128KB), tail (128KB), and a ~768KB slice around resumeMs into lock-free resume_moments disk cache.
+     * - For HLS: locates the exact variant + #EXTINF segment covering resumeMs and writes playlist + init + multiple upcoming segments in parallel into SimpleCache.
+     * - For progressive MP4/MKV: stores container head, parallel ahead chunks, tail, and ~2.5MB slice around resumeMs into lock-free resume_moments disk cache.
      */
     fun prebufferResumeMomentAsync(
         context: Context,
@@ -708,99 +950,15 @@ object StreamingPlaybackCacheManager {
         durationMs: Long = 0L,
         allowDuringPlayback: Boolean = false
     ) {
-        if (!allowDuringPlayback && shouldDeferBackgroundWarmup()) return
-        val (cleanUrl, merged) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(rawUrl, headers)
-        if (!cleanUrl.startsWith("http", true)) return
-        if (cleanUrl.contains("/api/torrent/stream", true) || cleanUrl.startsWith("inbuilt-torrent://", true) || cleanUrl.contains("127.0.0.1:", true) || cleanUrl.contains("remux=1", true)) return
-
-        val urlKey = canonicalMomentKey(cleanUrl)
-        val now = System.currentTimeMillis()
-        recentMomentPrefetches[urlKey]?.let { (prevResume, prevAt) ->
-            if (now - prevAt < MOMENT_PREFETCH_COOLDOWN_MS && kotlin.math.abs(resumeMs - prevResume) < 60_000L) {
-                return
-            }
-        }
-        recentMomentPrefetches[urlKey] = resumeMs to now
-
-        val appCtx = context.applicationContext
-        prebufferWarmExecutor.execute {
-            if (!allowDuringPlayback && shouldDeferBackgroundWarmup()) return@execute
-            try {
-                val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(merged)
-                val headProbe = downloadHttpRange(cleanUrl, safeHeaders, 0L, PROGRESSIVE_HEAD_TAIL_BYTES) ?: return@execute
-                val (totalLength, headBytes) = headProbe
-                if (headBytes.isEmpty()) return@execute
-
-                val prefix = String(headBytes, 0, minOf(headBytes.size, 64), Charsets.US_ASCII)
-                    .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
-                if (prefix.startsWith("#EXTM3U", ignoreCase = true)) {
-                    cacheHlsMomentIntoSimpleCache(appCtx, cleanUrl, safeHeaders, String(headBytes, Charsets.UTF_8), resumeMs)
-                    return@execute
-                }
-                if (prefix.contains("<MPD", ignoreCase = true)) {
-                    return@execute
-                }
-
-                // Progressive MP4 / MKV / WebM: save head, tail (for moov-at-end), and 768KB slice around resumeMs
-                if (totalLength <= 0L) return@execute
-                val rootDir = File(appCtx.cacheDir, "resume_moments")
-                if (!rootDir.exists()) rootDir.mkdirs()
-                val entryDir = File(rootDir, urlKey)
-                if (!entryDir.exists()) entryDir.mkdirs()
-
-                val slices = mutableListOf<CachedByteSlice>()
-                val headFile = File(entryDir, "head.bin")
-                headFile.writeBytes(headBytes)
-                slices.add(CachedByteSlice(0L, headBytes.size.toLong(), headFile))
-
-                if (!allowDuringPlayback && shouldDeferBackgroundWarmup()) return@execute
-
-                if (totalLength > (PROGRESSIVE_HEAD_TAIL_BYTES * 2L)) {
-                    val tailStart = (totalLength - PROGRESSIVE_HEAD_TAIL_BYTES).coerceAtLeast(headBytes.size.toLong())
-                    downloadHttpRange(cleanUrl, safeHeaders, tailStart, PROGRESSIVE_HEAD_TAIL_BYTES)?.let { (_, tailBytes) ->
-                        if (tailBytes.isNotEmpty()) {
-                            val tailFile = File(entryDir, "tail.bin")
-                            tailFile.writeBytes(tailBytes)
-                            slices.add(CachedByteSlice(tailStart, tailStart + tailBytes.size, tailFile))
-                        }
-                    }
-                }
-
-                if (!allowDuringPlayback && shouldDeferBackgroundWarmup()) return@execute
-
-                if (resumeMs >= 2_000L && durationMs >= 10_000L && totalLength > PROGRESSIVE_HEAD_TAIL_BYTES * 3L) {
-                    val ratio = (resumeMs.toDouble() / durationMs.toDouble()).coerceIn(0.0, 0.99)
-                    val estStart = ((totalLength * ratio).toLong() - (192L * 1024L))
-                        .coerceIn(headBytes.size.toLong(), (totalLength - 65_536L).coerceAtLeast(headBytes.size.toLong()))
-                    downloadHttpRange(cleanUrl, safeHeaders, estStart, PROGRESSIVE_MOMENT_SLICE_BYTES)?.let { (_, sliceBytes) ->
-                        if (sliceBytes.isNotEmpty()) {
-                            val momentFile = File(entryDir, "moment.bin")
-                            momentFile.writeBytes(sliceBytes)
-                            slices.add(CachedByteSlice(estStart, estStart + sliceBytes.size, momentFile))
-                        }
-                    }
-                }
-
-                val metaContent = buildString {
-                    appendLine(totalLength)
-                    slices.forEach { s ->
-                        appendLine("${s.file.name}:${s.start}:${s.endExclusive - s.start}")
-                    }
-                }
-                File(entryDir, "meta.txt").writeText(metaContent)
-                momentMemoryIndex[urlKey] = MomentDiskEntry(totalLength, slices, System.currentTimeMillis())
-
-                // Prune oldest moment folders beyond MAX_MOMENT_FOLDERS
-                val allDirs = rootDir.listFiles()?.filter { it.isDirectory }?.sortedByDescending { it.lastModified() }.orEmpty()
-                if (allDirs.size > MAX_MOMENT_FOLDERS) {
-                    allDirs.drop(MAX_MOMENT_FOLDERS).forEach { staleDir ->
-                        momentMemoryIndex.remove(staleDir.name)
-                        runCatching { staleDir.deleteRecursively() }
-                    }
-                }
-            } catch (_: Throwable) {
-            }
-        }
+        prebufferFastDirectMultiPartAsync(
+            context = context,
+            rawUrl = rawUrl,
+            headers = headers,
+            isHeavyHint = true,
+            resumeMs = resumeMs,
+            durationMs = durationMs,
+            allowDuringPlayback = allowDuringPlayback
+        )
     }
 
     private fun cacheHlsMomentIntoSimpleCache(
@@ -808,10 +966,12 @@ object StreamingPlaybackCacheManager {
         playlistUrl: String,
         safeHeaders: Map<String, String>,
         initialText: String,
-        resumeMs: Long
-    ) {
+        resumeMs: Long,
+        parallelSegments: Int = 3,
+        allowDuringPlayback: Boolean = false
+    ): Boolean {
         try {
-            if (shouldDeferBackgroundWarmup()) return
+            if (!allowDuringPlayback && shouldDeferBackgroundWarmup()) return false
             val okFactory = OkHttpDataSource.Factory(PlayerPlaybackNetworking.probeHttpClient)
                 .setDefaultRequestProperties(safeHeaders)
             val disguisedFactory = DisguisedHlsDataSource.Factory(okFactory).apply {
@@ -850,7 +1010,7 @@ object StreamingPlaybackCacheManager {
             val firstHop = extractFirstHlsFollowUpUrl(fetchedText, playlistUrl)
             if (firstHop != null && firstHop.second) {
                 mediaPlaylistUrl = firstHop.first
-                mediaPlaylistText = writeUrlToSimpleCache(mediaPlaylistUrl, 1024 * 1024) ?: return
+                mediaPlaylistText = writeUrlToSimpleCache(mediaPlaylistUrl, 1024 * 1024) ?: return false
             }
 
             val lines = mediaPlaylistText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
@@ -876,7 +1036,7 @@ object StreamingPlaybackCacheManager {
             if (!mapInitUrl.isNullOrBlank()) {
                 writeUrlToSimpleCache(mapInitUrl, 1024 * 1024)
             }
-            if (segments.isEmpty() || shouldDeferBackgroundWarmup()) return
+            if (segments.isEmpty() || (!allowDuringPlayback && shouldDeferBackgroundWarmup())) return false
 
             val targetSec = (resumeMs.coerceAtLeast(0L) / 1000.0)
             var accumSec = 0.0
@@ -892,18 +1052,39 @@ object StreamingPlaybackCacheManager {
                     startIdx = i
                 }
             }
-            // Precache target segment + immediate next segment (up to 4MB each) for zero-stutter resume handoff
-            writeUrlToSimpleCache(segments[startIdx].second, 4 * 1024 * 1024)
-            if (startIdx + 1 < segments.size && !shouldDeferBackgroundWarmup()) {
-                writeUrlToSimpleCache(segments[startIdx + 1].second, 4 * 1024 * 1024)
+            val endIdx = minOf(segments.size, startIdx + parallelSegments.coerceIn(1, 4))
+            val batchSegments = segments.subList(startIdx, endIdx)
+            val cachedAny = AtomicBoolean(false)
+            if (batchSegments.size == 1) {
+                if (writeUrlToSimpleCache(batchSegments.first().second, 4 * 1024 * 1024) != null) {
+                    cachedAny.set(true)
+                }
+            } else {
+                val latch = CountDownLatch(batchSegments.size)
+                batchSegments.forEach { (_, segUrl) ->
+                    prebufferWarmExecutor.execute {
+                        try {
+                            if (allowDuringPlayback || !shouldDeferBackgroundWarmup()) {
+                                if (writeUrlToSimpleCache(segUrl, 4 * 1024 * 1024) != null) {
+                                    cachedAny.set(true)
+                                }
+                            }
+                        } finally {
+                            latch.countDown()
+                        }
+                    }
+                }
+                latch.await(9L, TimeUnit.SECONDS)
             }
+            return cachedAny.get()
         } catch (_: Throwable) {
+            return false
         }
     }
 
     /**
      * Background prebuffer warm-up: opens TCP/TLS sockets & DNS entries via probe pool,
-     * prefetches small 16KB head when playback is not actively saturating the link.
+     * prefetches small 64KB head or HLS master->variant playlists when playback is not saturating the link.
      */
     fun prebufferHeadAsync(rawUrl: String, headers: Map<String, String> = emptyMap()) {
         if (shouldDeferBackgroundWarmup()) return
@@ -920,16 +1101,16 @@ object StreamingPlaybackCacheManager {
             if (shouldDeferBackgroundWarmup()) return@execute
             try {
                 val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(merged)
-                val headBytes = warmHttpHead(cleanUrl, safeHeaders, 16 * 1024) ?: return@execute
+                val headBytes = warmHttpHead(cleanUrl, safeHeaders, 64 * 1024) ?: return@execute
                 if (headBytes.size < 7) return@execute
                 val headPrefix = String(headBytes, 0, minOf(headBytes.size, 32), Charsets.US_ASCII)
                 if (!headPrefix.contains("#EXTM3U", ignoreCase = true) || shouldDeferBackgroundWarmup()) return@execute
 
-                // Follow HLS master -> variant playlist headers only (avoid multi-segment pre-download)
+                // Follow HLS master -> variant playlist headers only
                 val playlistText = String(headBytes, Charsets.UTF_8)
                 val firstHop = extractFirstHlsFollowUpUrl(playlistText, cleanUrl) ?: return@execute
                 if (firstHop.second) {
-                    warmHttpHead(firstHop.first, safeHeaders, 16 * 1024)
+                    warmHttpHead(firstHop.first, safeHeaders, 32 * 1024)
                 }
             } catch (_: Throwable) {
             }

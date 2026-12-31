@@ -322,7 +322,11 @@ fun MediaDetailsScreen(
             )
             return@LaunchedEffect
         }
-        triggerAutoplayPrefetch(repository, primaryPlayTarget, preferredQuality)
+        repository.prewarmTargetMetadataAsync(
+            item = activeItem,
+            season = primaryPlayTarget.seasonNumber,
+            episode = primaryPlayTarget.episodeNumber
+        )
     }
 
     Box(

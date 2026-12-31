@@ -214,9 +214,9 @@ class InbuiltNuvioJsEngine(
     // JS_POLYFILL_BOOTSTRAP, compiled plugin AST, and plugin-internal caches (seed/cookie/domain) warm across runs.
     // Scaled down on 32-bit/low-RAM phones to keep native JS heap allocation well under the 32-bit VAS ceiling.
     private val vmThreadSeq = AtomicInteger(1)
-    private val vmPoolSize = if (is32BitProcess) 4 else 6
+    private val vmPoolSize = if (is32BitProcess) 6 else 10
     private val warmVmIdleTtlMs = 4L * 60L * 1000L
-    private fun effectiveMaxWarmVmsPerSlot(): Int = if (isLowMemoryDevice) 1 else 2
+    private fun effectiveMaxWarmVmsPerSlot(): Int = if (isLowMemoryDevice) 2 else 3
     private val slotPermits = Semaphore(vmPoolSize)
     private val vmSlots = Array(vmPoolSize) { idx -> VmSlot(idx) }
 
@@ -353,12 +353,12 @@ class InbuiltNuvioJsEngine(
         return nextFails
     }
 
-    // Dedicated per-lane concurrency gates sized for low-memory stability without starving instant Euthopiar/Anime scrapers
-    private val scriptFetchGate = Semaphore(14)
-    private val instantRunGate = Semaphore(6)
-    private val fastRunGate = Semaphore(4)
-    private val deepRunGate = Semaphore(2)
-    private val globalManifestGate = Semaphore(10)
+    // Dedicated per-lane concurrency gates sized to run all priority direct & deep scrapers smoothly without starving
+    private val scriptFetchGate = Semaphore(20)
+    private val instantRunGate = Semaphore(12)
+    private val fastRunGate = Semaphore(10)
+    private val deepRunGate = Semaphore(6)
+    private val globalManifestGate = Semaphore(14)
 
     private val manifestCache = ConcurrentHashMap<String, CachedEntry<ManifestPayload>>()
     private val manifestInFlight = ConcurrentHashMap<String, CompletableDeferred<ManifestPayload?>>()
@@ -381,7 +381,7 @@ class InbuiltNuvioJsEngine(
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
     private val blockedLiveRegex = Regex(
-        "\\b(cricify|cricfy|playfy|pikashow|iptv|live\\s*tv|livetv|fancode|crichd|daddylive|pluto\\s*tv|jiotv|jiohotstar|sonyliv|tv\\s*channels?)\\b",
+        "\\b(cricify|cricfy|playfy|pikashow|iptv|live\\s*tv|livetv|fancode|crichd|daddylive|pluto\\s*tv|jiotv|tv\\s*channels?)\\b",
         RegexOption.IGNORE_CASE
     )
     private val blockedTubeRegex = Regex(
@@ -774,6 +774,8 @@ class InbuiltNuvioJsEngine(
         year: String = "",
         imdbId: String = "",
         originalLanguage: String = "",
+        altTitles: List<String> = emptyList(),
+        kitsuId: String = "",
         onBatch: (suspend (StreamResolutionResult) -> Unit)? = null
     ): StreamResolutionResult = coroutineScope {
         if (tmdbId <= 0 || manifestUrls.isEmpty()) {
@@ -851,12 +853,12 @@ class InbuiltNuvioJsEngine(
         )
 
         val maxBatch = when {
-            isAnime && lane == "instant" -> 42
-            isAnime && lane == "fast" -> 52
-            isAnime -> 46
-            lane == "instant" -> 40
-            lane == "fast" -> 50
-            else -> 44
+            isAnime && lane == "instant" -> 56
+            isAnime && lane == "fast" -> 64
+            isAnime -> 64
+            lane == "instant" -> 54
+            lane == "fast" -> 62
+            else -> 64
         }
         val toRun = ordered.take(maxBatch)
         if (toRun.isEmpty()) {
@@ -864,14 +866,14 @@ class InbuiltNuvioJsEngine(
         }
 
         val execTimeoutMs = when (lane) {
-            "instant" -> 4_800L
-            "fast" -> 6_000L
-            else -> 7_500L
+            "instant" -> 8_500L
+            "fast" -> 10_500L
+            else -> 13_500L
         }
         val graceMs = when (lane) {
-            "instant" -> 1_100L
-            "fast" -> 1_200L
-            else -> 1_400L
+            "instant" -> 4_500L
+            "fast" -> 4_200L
+            else -> 5_000L
         }
         val laneGate = when (lane) {
             "instant" -> instantRunGate
@@ -906,9 +908,17 @@ class InbuiltNuvioJsEngine(
                         timeoutMs = execTimeoutMs,
                         year = year,
                         imdbId = imdbId,
-                        originalLanguage = originalLanguage
+                        originalLanguage = originalLanguage,
+                        altTitles = altTitles,
+                        kitsuId = kitsuId
                     )
-                    if (res.sources.isEmpty() && res.subtitles.isEmpty()) return@async
+                    if (res.sources.isEmpty() && res.subtitles.isEmpty()) {
+                        // Allow Wave 1 / Wave 2 to retry IMDb-dependent scrapers if instant wave ran before IMDb resolved
+                        if (imdbId.isBlank()) {
+                            claimedScriptKeys?.remove(scriptKey)
+                        }
+                        return@async
+                    }
                     val freshSources = mutableListOf<StreamSource>()
                     val freshSubs = mutableListOf<SubtitleTrack>()
                     var uniqueSourceCount = 0
@@ -933,9 +943,9 @@ class InbuiltNuvioJsEngine(
                     }
                     if (freshSources.isNotEmpty()) {
                         val hitScrapers = scrapersWithHits.incrementAndGet()
-                        if ((lane == "instant" && (hitScrapers >= 5 || uniqueSourceCount >= 12)) ||
-                            (hitScrapers >= 5 && uniqueSourceCount >= 10) ||
-                            hitScrapers >= 7
+                        if ((lane == "instant" && hitScrapers >= 18 && uniqueSourceCount >= 48) ||
+                            (lane == "fast" && hitScrapers >= 16 && uniqueSourceCount >= 42) ||
+                            (lane == "deep" && hitScrapers >= 14 && uniqueSourceCount >= 36)
                         ) {
                             if (graceStarted.compareAndSet(false, true)) {
                                 val tJob = launch {
@@ -950,6 +960,9 @@ class InbuiltNuvioJsEngine(
                     claimedScriptKeys?.remove(scriptKey)
                     throw c
                 } catch (_: Throwable) {
+                    if (imdbId.isBlank()) {
+                        claimedScriptKeys?.remove(scriptKey)
+                    }
                 } finally {
                     if (completedJobs.incrementAndGet() >= totalTargets) {
                         earlyExitSignal.complete(Unit)
@@ -958,7 +971,8 @@ class InbuiltNuvioJsEngine(
             }
         }
 
-        withTimeoutOrNull(execTimeoutMs + 2_200L) {
+        val overallWaitMs = if (lane == "deep") execTimeoutMs + 10_500L else execTimeoutMs + 3_500L
+        withTimeoutOrNull(overallWaitMs) {
             earlyExitSignal.await()
         }
         graceTimerJob.get()?.cancel()
@@ -982,7 +996,9 @@ class InbuiltNuvioJsEngine(
         timeoutMs: Long,
         year: String = "",
         imdbId: String = "",
-        originalLanguage: String = ""
+        originalLanguage: String = "",
+        altTitles: List<String> = emptyList(),
+        kitsuId: String = ""
     ): StreamResolutionResult {
         val scriptUrl = if (scraper.filename.startsWith("http", true)) {
             scraper.filename
@@ -1025,14 +1041,16 @@ class InbuiltNuvioJsEngine(
                         title = title,
                         year = year,
                         imdbId = imdbId,
-                        originalLanguage = originalLanguage
+                        originalLanguage = originalLanguage,
+                        altTitles = altTitles,
+                        kitsuId = kitsuId
                     )
                 }.also { res ->
                     if (res == null) {
                         val fails = recordScraperFailure(statKey)
-                        if (lane != "instant" && fails >= 3) {
-                            cooldownCache[cooldownKey] = System.currentTimeMillis() + 20_000L
-                        } else if (fails >= 5) {
+                        if (lane != "instant" && fails >= 5) {
+                            cooldownCache[cooldownKey] = System.currentTimeMillis() + 18_000L
+                        } else if (fails >= 7) {
                             cooldownCache[cooldownKey] = System.currentTimeMillis() + cooldownTtlMs
                         }
                     }
@@ -1041,8 +1059,8 @@ class InbuiltNuvioJsEngine(
                 throw c
             } catch (_: Throwable) {
                 val fails = recordScraperFailure(statKey)
-                if (lane != "instant" && fails >= 3) {
-                    cooldownCache[cooldownKey] = System.currentTimeMillis() + 20_000L
+                if (lane != "instant" && fails >= 5) {
+                    cooldownCache[cooldownKey] = System.currentTimeMillis() + 18_000L
                 }
                 null
             }
@@ -1135,8 +1153,12 @@ class InbuiltNuvioJsEngine(
             quickJs.function("__native_b64_decode") { args ->
                 val raw = args.getOrNull(0)?.toString().orEmpty()
                 runCatching {
-                    val cleaned = raw.replace(Regex("\\s+"), "")
-                    String(Base64.decode(cleaned, Base64.DEFAULT), StandardCharsets.ISO_8859_1)
+                    val urlFixed = raw.replace(Regex("\\s+"), "")
+                        .replace('-', '+')
+                        .replace('_', '/')
+                    val mod = urlFixed.length % 4
+                    val padded = if (mod == 0) urlFixed else urlFixed + "=".repeat(4 - mod)
+                    String(Base64.decode(padded, Base64.DEFAULT), StandardCharsets.ISO_8859_1)
                 }.getOrDefault("")
             }
             quickJs.function("__native_hash") { args ->
@@ -1474,7 +1496,9 @@ class InbuiltNuvioJsEngine(
         title: String = "",
         year: String = "",
         imdbId: String = "",
-        originalLanguage: String = ""
+        originalLanguage: String = "",
+        altTitles: List<String> = emptyList(),
+        kitsuId: String = ""
     ): String {
         val slot = borrowVmSlot(scriptKey)
         try {
@@ -1532,6 +1556,8 @@ class InbuiltNuvioJsEngine(
                         if (year.isNotBlank()) put("year", year)
                         if (imdbId.startsWith("tt", ignoreCase = true)) put("imdbId", imdbId)
                         if (originalLanguage.isNotBlank()) put("originalLanguage", originalLanguage)
+                        if (kitsuId.isNotBlank()) put("kitsuId", kitsuId)
+                        if (altTitles.isNotEmpty()) put("altTitles", JSONArray(altTitles.distinct().take(8)))
                     }.toString()
                     val seasonArg = if (mediaType == "tv") season.toString() else "undefined"
                     val episodeArg = if (mediaType == "tv") episode.toString() else "undefined"
@@ -1721,9 +1747,10 @@ class InbuiltNuvioJsEngine(
         val seenUrls = hashSetOf<String>()
         val cleanName = scraper.name.replace(Regex("[^\\p{L}\\p{N}\\s.\\-_]"), "").trim().ifBlank { scraper.name }
 
-        for (i in 0 until minOf(arr.length(), 20)) {
+        for (i in 0 until minOf(arr.length(), 32)) {
             val raw = arr.optJSONObject(i) ?: continue
-            var streamUrl = raw.optString("url").trim()
+            var streamUrl = raw.optString("url").ifBlank { raw.optString("file") }.trim()
+            if (streamUrl.startsWith("//")) streamUrl = "https:$streamUrl"
             if (streamUrl.contains("/extract", true)) {
                 val inner = runCatching {
                     android.net.Uri.parse(streamUrl).getQueryParameter("url")?.trim().orEmpty()
@@ -1794,10 +1821,11 @@ class InbuiltNuvioJsEngine(
             val isMkv = !isHls && (rawTypeFmt.equals("mkv", true) ||
                 Regex("\\.(mkv|avi|flv|wmv)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(streamUrl))
 
+            val prettyProviderName = normalizeDirectProviderName(scraper.id, cleanName)
             sources.add(
                 StreamSource(
                     id = "nuvio-local-${scraper.id}-$i-${streamUrl.hashCode()}",
-                    providerName = "$cleanName (Inbuilt)",
+                    providerName = prettyProviderName,
                     label = displayLabel.take(108),
                     quality = quality,
                     url = streamUrl,
@@ -1806,7 +1834,7 @@ class InbuiltNuvioJsEngine(
                     sizeLabel = sizeRaw,
                     isDirectPlayable = true,
                     isVerified = true,
-                    note = "Inbuilt QuickJS · $cleanName · $lang · $quality",
+                    note = "Direct QuickJS · $prettyProviderName · $lang · $quality",
                     headers = headersMap,
                     isP2P = false
                 )
@@ -2060,6 +2088,26 @@ class InbuiltNuvioJsEngine(
         }
     }
 
+    private fun normalizeDirectProviderName(id: String, cleanName: String): String {
+        val hay = "$id $cleanName".lowercase(Locale.US)
+        return when {
+            hay.contains("palvio") || hay.contains("plavio") -> "PALVIO HD"
+            hay.contains("cncverse") -> "CNCVerse"
+            hay.contains("cinezo") -> "Cinezo"
+            hay.contains("netmirror") || hay.contains("net-mirror") || hay.contains("net77") || hay.contains("net11") -> "NetMirror"
+            hay.contains("7cloud") || hay.contains("sevencloud") -> "7Clouds"
+            hay.contains("4khdhub") -> "4KHDHub"
+            hay.contains("hdhub4u") -> "HDHub4u"
+            hay.contains("uhdmovies") -> "UHDMovies"
+            hay.contains("movies4u") -> "Movies4u"
+            hay.contains("moviesdrive") -> "MoviesDrive"
+            hay.contains("vegamovies") -> "VegaMovies"
+            hay.contains("7movies") -> "7Movies"
+            else -> cleanName.replace(Regex("\\s*\\((?:inbuilt|direct|plugin)\\)", RegexOption.IGNORE_CASE), "").trim()
+                .ifBlank { cleanName }
+        }
+    }
+
     companion object {
         private val JS_POLYFILL_BOOTSTRAP = """
             var global = globalThis;
@@ -2250,6 +2298,11 @@ class InbuiltNuvioJsEngine(
                 delete(k) { this._map = this._map.filter((e) => e[0] !== k); }
                 toString() { return this._map.map((e) => encodeURIComponent(e[0]) + '=' + encodeURIComponent(e[1])).join('&'); }
                 forEach(cb) { this._map.forEach((e) => cb(e[1], e[0], this)); }
+                keys() { return this._map.map((e) => e[0])[Symbol.iterator](); }
+                values() { return this._map.map((e) => e[1])[Symbol.iterator](); }
+                entries() { return this._map.map((e) => [e[0], e[1]])[Symbol.iterator](); }
+                [Symbol.iterator]() { return this.entries(); }
+                sort() { this._map.sort((a, b) => a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0)); }
             }
 
             class URL {
@@ -2257,8 +2310,9 @@ class InbuiltNuvioJsEngine(
                     var s = String(u || '');
                     if (base && !/^https?:\/\//i.test(s)) {
                         var b = String(base);
-                        var mBase = b.match(/^(https?:\/\/[^\/?#]+)/i);
-                        if (s.startsWith('/')) s = (mBase ? mBase[1] : '') + s;
+                        var mBase = b.match(/^(https?:)(\/\/[^\/?#]+)/i);
+                        if (s.startsWith('//')) s = (mBase ? mBase[1] : 'https:') + s;
+                        else if (s.startsWith('/')) s = (mBase ? (mBase[1] + mBase[2]) : '') + s;
                         else s = b.replace(/\/[^\/]*$/, '/') + s;
                     }
                     var m = s.match(/^(https?:)\/\/([^\/?#]+)([^?#]*)(\?[^#]*)?(#.*)?$/i);
@@ -2278,18 +2332,67 @@ class InbuiltNuvioJsEngine(
                 }
             }
 
+            function __wrapBuffer(u8) {
+                var arr = __toU8(u8);
+                arr.toString = function(outEnc) {
+                    var e = String(outEnc || 'utf8').toLowerCase();
+                    if (e === 'base64') return __u8ToB64(arr);
+                    if (e === 'base64url') return __u8ToB64(arr).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+                    if (e === 'hex') {
+                        var h = '';
+                        for (var i = 0; i < arr.length; i++) h += ('0' + arr[i].toString(16)).slice(-2);
+                        return h;
+                    }
+                    if (e === 'latin1' || e === 'binary' || e === 'ascii') {
+                        var bin = '';
+                        for (var j = 0; j < arr.length; j++) bin += String.fromCharCode(arr[j]);
+                        return bin;
+                    }
+                    return new TextDecoder().decode(arr);
+                };
+                return arr;
+            }
             var Buffer = {
-                from: function(str, enc) {
-                    var s = String(str || '');
-                    return {
-                        toString: function(outEnc) {
-                            if (enc === 'base64' && (!outEnc || outEnc === 'utf8' || outEnc === 'utf-8')) return atob(s);
-                            if (outEnc === 'base64') return btoa(s);
-                            return s;
+                isBuffer: function(v) { return v instanceof Uint8Array; },
+                alloc: function(size, fill) {
+                    var u = new Uint8Array(Math.max(0, Number(size) || 0));
+                    if (typeof fill === 'number') u.fill(fill & 0xff);
+                    return __wrapBuffer(u);
+                },
+                concat: function(list, totalLength) {
+                    var parts = (list || []).map(__toU8);
+                    var len = typeof totalLength === 'number' ? totalLength : parts.reduce(function(a, p) { return a + p.length; }, 0);
+                    var out = new Uint8Array(len), off = 0;
+                    for (var i = 0; i < parts.length && off < len; i++) {
+                        var chunk = parts[i].subarray(0, len - off);
+                        out.set(chunk, off);
+                        off += chunk.length;
+                    }
+                    return __wrapBuffer(out);
+                },
+                from: function(input, enc) {
+                    if (input == null) return __wrapBuffer(new Uint8Array(0));
+                    if (typeof input === 'string') {
+                        var e = String(enc || 'utf8').toLowerCase();
+                        if (e === 'base64' || e === 'base64url') return __wrapBuffer(__b64ToU8(input));
+                        if (e === 'hex') {
+                            var clean = input.replace(/[^0-9a-f]/gi, '');
+                            var u = new Uint8Array(clean.length >> 1);
+                            for (var i = 0; i < u.length; i++) u[i] = parseInt(clean.substr(i * 2, 2), 16) || 0;
+                            return __wrapBuffer(u);
                         }
-                    };
+                        if (e === 'latin1' || e === 'binary' || e === 'ascii') {
+                            var b = new Uint8Array(input.length);
+                            for (var j = 0; j < input.length; j++) b[j] = input.charCodeAt(j) & 0xff;
+                            return __wrapBuffer(b);
+                        }
+                        return __wrapBuffer(new TextEncoder().encode(input));
+                    }
+                    if (Array.isArray(input)) return __wrapBuffer(new Uint8Array(input));
+                    return __wrapBuffer(__toU8(input));
                 }
             };
+            globalThis.Buffer = Buffer;
 
             class Headers {
                 constructor(init) {
@@ -2609,22 +2712,66 @@ class InbuiltNuvioJsEngine(
             globalThis.CryptoJS = CryptoJS;
 
             var __crypto = {
+                webcrypto: crypto,
+                subtle: crypto.subtle,
+                getRandomValues: crypto.getRandomValues,
+                randomBytes: function(n) {
+                    return __wrapBuffer(__b64ToU8(__native_crypto_random_bytes(String(n || 16))));
+                },
                 createHash: function(algo) {
-                    var data = '';
+                    var parts = [];
                     return {
-                        update: function(chunk) { data += String(chunk || ''); return this; },
-                        digest: function() { return __native_hash(String(algo || 'sha256'), data); }
+                        update: function(chunk, enc) {
+                            if (chunk != null) parts.push(typeof chunk === 'string' ? (enc ? Buffer.from(chunk, enc).toString('latin1') : chunk) : __wrapBuffer(chunk).toString('latin1'));
+                            return this;
+                        },
+                        digest: function(outEnc) {
+                            var hex = __native_hash(String(algo || 'sha256'), parts.join(''));
+                            if (outEnc === 'hex') return hex;
+                            var buf = Buffer.from(hex, 'hex');
+                            return outEnc ? buf.toString(outEnc) : buf;
+                        }
+                    };
+                },
+                createHmac: function(algo, key) {
+                    var keyBytes = typeof key === 'string' ? new TextEncoder().encode(key) : __toU8(key);
+                    var chunks = [];
+                    return {
+                        update: function(chunk, enc) {
+                            if (chunk != null) chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, enc || 'utf8') : __toU8(chunk));
+                            return this;
+                        },
+                        digest: function(outEnc) {
+                            var msg = Buffer.concat(chunks);
+                            var resB64 = __native_crypto_hmac(String(algo || 'sha256'), __u8ToB64(keyBytes), __u8ToB64(msg));
+                            var buf = Buffer.from(resB64, 'base64');
+                            return outEnc ? buf.toString(outEnc) : buf;
+                        }
                     };
                 }
             };
+            var __querystring = {
+                parse: function(s) {
+                    var out = {};
+                    new URLSearchParams(String(s || '')).forEach(function(v, k) {
+                        out[k] = Object.prototype.hasOwnProperty.call(out, k) ? [].concat(out[k], v) : v;
+                    });
+                    return out;
+                },
+                stringify: function(obj) { return new URLSearchParams(obj || {}).toString(); },
+                escape: function(s) { return encodeURIComponent(String(s == null ? '' : s)); },
+                unescape: function(s) { return decodeURIComponent(String(s == null ? '' : s).replace(/\+/g, ' ')); }
+            };
 
             function require(mod) {
-                var m = String(mod || '').toLowerCase();
+                var m = String(mod || '').toLowerCase().replace(/^node:/, '');
                 if (m === 'cheerio' || m === 'cheerio-without-node-native') return __cheerio;
                 if (m === 'crypto-js') return CryptoJS;
                 if (m === 'crypto') return __crypto;
                 if (m === 'buffer') return { Buffer: Buffer };
                 if (m === 'url') return { URL: URL, URLSearchParams: URLSearchParams };
+                if (m === 'querystring' || m === 'qs') return __querystring;
+                if (m === 'node-fetch' || m === 'undici') return { default: fetch, fetch: fetch, Headers: Headers };
                 return {};
             }
         """.trimIndent()

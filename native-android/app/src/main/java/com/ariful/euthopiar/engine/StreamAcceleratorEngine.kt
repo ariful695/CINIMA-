@@ -52,9 +52,9 @@ object StreamAcceleratorEngine {
     private const val MAX_PERSISTED_HOSTS = 160
     private const val REDIRECT_CACHE_TTL_MS = 5L * 60L * 1000L
     private const val PREWARM_DEDUP_MS = 45_000L
-    private const val HEAD_PREWARM_BYTES = 256 * 1024 // 256KB fast container header warm
-    private const val TAIL_PREWARM_BYTES = 192 * 1024 // 192KB moov-atom tail warm for non-faststart MP4
-    private const val MEMORY_HEAD_CACHE_BYTES = 6 * 1024 * 1024 // Bounded 6MB RAM cache (safe on 32-bit/low-RAM devices)
+    private const val HEAD_PREWARM_BYTES = 512 * 1024 // 512KB fast container header warm
+    private const val TAIL_PREWARM_BYTES = 512 * 1024 // 512KB moov-atom tail warm for non-faststart MP4
+    private const val MEMORY_HEAD_CACHE_BYTES = 12 * 1024 * 1024 // 12MB bounded RAM cache
 
     @Volatile
     private var appContext: Context? = null
@@ -73,7 +73,7 @@ object StreamAcceleratorEngine {
         override fun sizeOf(key: String, value: ByteArray): Int = value.size.coerceAtLeast(1)
     }
 
-    private val workerPool = Executors.newFixedThreadPool(3) { r ->
+    private val workerPool = Executors.newFixedThreadPool(5) { r ->
         Thread(r, "StreamAccel").apply {
             isDaemon = true
             priority = (Thread.NORM_PRIORITY - 1).coerceAtLeast(Thread.MIN_PRIORITY)
@@ -430,27 +430,27 @@ object StreamAcceleratorEngine {
             try {
                 // Step 1: resolve single-hop redirect quickly so player hits final edge directly
                 val resolvedUrl = resolveRedirectQuick(parsedUrl, safeHeaders) ?: parsedUrl
+                val ctx = appContext
+                if (ctx != null) {
+                    // Use maximum-speed parallel multi-part disk/cache preloader for direct VOD streams & HLS
+                    StreamingPlaybackCacheManager.prebufferFastDirectMultiPartAsync(
+                        context = ctx,
+                        rawUrl = resolvedUrl,
+                        headers = safeHeaders,
+                        isHeavyHint = isHeavyHint,
+                        resumeMs = 0L,
+                        durationMs = 0L,
+                        allowDuringPlayback = false
+                    )
+                    return@execute
+                }
                 val lowResolved = resolvedUrl.lowercase(Locale.US)
                 if (lowResolved.contains(".m3u8") || lowResolved.contains(".mpd") || lowResolved.contains("chunklist")) {
                     StreamingPlaybackCacheManager.prebufferHeadAsync(resolvedUrl, safeHeaders)
                     return@execute
                 }
-
-                // Step 2: Warm head (and tail if heavy MP4/MKV)
-                val ctx = appContext
-                if (isHeavyHint && ctx != null) {
-                    StreamingPlaybackCacheManager.prebufferResumeMomentAsync(
-                        context = ctx,
-                        rawUrl = resolvedUrl,
-                        headers = safeHeaders,
-                        resumeMs = 0L,
-                        durationMs = 0L,
-                        allowDuringPlayback = false
-                    )
-                }
-                prefetchHeadBytes(resolvedUrl, safeHeaders, if (isHeavyHint) HEAD_PREWARM_BYTES else 96 * 1024)
+                prefetchHeadBytes(resolvedUrl, safeHeaders, if (isHeavyHint) HEAD_PREWARM_BYTES else 128 * 1024)
                 if (isHeavyHint) {
-                    // Warm TLS/socket pool with a lightweight tail range hint for non-faststart MP4 moov atoms
                     warmTailRangeProbe(resolvedUrl, safeHeaders)
                 }
             } catch (_: Throwable) {

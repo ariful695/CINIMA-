@@ -6353,6 +6353,7 @@ class NativePlayerActivity : AppCompatActivity() {
             return
         }
 
+        StreamingPlaybackCacheManager.warmCacheAsync(applicationContext)
         val exo = ensurePlayerInitialized()
 
         val preferredAudio = prefs.getPreferredAudioLanguages()
@@ -6388,17 +6389,29 @@ class NativePlayerActivity : AppCompatActivity() {
         } else {
             listOfNotNull(fallbackUrls.indices.firstOrNull())
         }
-        candidates.forEach { idx ->
-            val rawFallbackUrl = fallbackUrls.getOrNull(idx) ?: return@forEach
+        candidates.forEachIndexed { pos, idx ->
+            val rawFallbackUrl = fallbackUrls.getOrNull(idx) ?: return@forEachIndexed
             if (rawFallbackUrl.startsWith("stremio-lazy://", ignoreCase = true)) {
                 preResolveLazyMirrorInBackground(idx)
-                return@forEach
+                return@forEachIndexed
             }
             val hdrs = mutableMapOf<String, String>()
             fallbackHeaderBundles.getOrNull(idx)?.let { b ->
                 b.keySet().forEach { k -> b.getString(k)?.let { hdrs[k] = it } }
             }
-            StreamingPlaybackCacheManager.prebufferHeadAsync(rawFallbackUrl, hdrs)
+            if (pos == 0 && !isLive) {
+                StreamingPlaybackCacheManager.prebufferFastDirectMultiPartAsync(
+                    context = applicationContext,
+                    rawUrl = rawFallbackUrl,
+                    headers = hdrs,
+                    isHeavyHint = false,
+                    resumeMs = currentPlaybackPositionMs().coerceAtLeast(0L),
+                    durationMs = knownStreamDurationMs.coerceAtLeast(0L),
+                    allowDuringPlayback = false
+                )
+            } else {
+                StreamingPlaybackCacheManager.prebufferHeadAsync(rawFallbackUrl, hdrs)
+            }
         }
     }
 
