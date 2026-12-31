@@ -94,6 +94,7 @@ import com.ariful.euthopiar.data.StreamSource
 import com.ariful.euthopiar.data.SubtitleTrack
 import com.ariful.euthopiar.data.ThemeStyle
 import com.ariful.euthopiar.data.WatchProgressItem
+import com.ariful.euthopiar.engine.StreamAcceleratorEngine
 import com.ariful.euthopiar.player.PlayerLaunchPayloadCache
 import com.ariful.euthopiar.player.StreamingPlaybackCacheManager
 import com.ariful.euthopiar.ui.components.DownloadQualityCandidate
