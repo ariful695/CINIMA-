@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.433",
-  "latestVersionCode": 433,
+  "latestVersion": "1.2.435",
+  "latestVersionCode": 435,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.433-433/AVOPLAY.apk",
-  "sha256": "66fec86c95857466ea2c097fea582dad7e66425fb6899cd2b344ecf516dfb669",
-  "fileSizeBytes": 49820496,
-  "releaseNotes": "• feat(playback): optimize streaming performance and cache limits\n• feat(data): add scraper bytes formatting utility\n• refactor(player): remove BitTorrent P2P streaming engine and dependencies",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.435-435/AVOPLAY.apk",
+  "sha256": "bbb736f3a08c437f03b91aa296317f125dcca8671ff79c8fe528f175ea291a2c",
+  "fileSizeBytes": 49828792,
+  "releaseNotes": "• refactor(player): import StreamAcceleratorEngine in MainActivity\n• feat(player): optimize stream prewarming and network performance\n• feat(playback): optimize streaming performance and cache limits",
   "forceUpdate": false,
-  "updatedAt": "2026-12-31T13:08:57.682Z"
+  "updatedAt": "2026-12-31T13:53:20.820Z"
 }
