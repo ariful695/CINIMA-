@@ -814,6 +814,7 @@ class NativePlayerActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        StreamingPlaybackCacheManager.warmCacheAsync(applicationContext)
 
         prefs = AppPreferences(this)
         subtitleScale = (prefs.getSettingInt("subtitle_size", 18).coerceIn(12, 32) / 18f)
@@ -7332,6 +7333,18 @@ class NativePlayerActivity : AppCompatActivity() {
             // Progressive VOD files (.mkv/.mp4/pixeldrain) use lock-free Resume Moment slice cache while live/remux go direct,
             // and offline file:// / content:// downloads MUST use DefaultDataSource (never OkHttpDataSource).
             val useDirectNetworkOnly = isLive || isRemuxProxy
+            if (!isLive && !isLocalOfflineFile && !useDirectNetworkOnly && effectiveUrl.startsWith("http", true) &&
+                !StreamingPlaybackCacheManager.hasPreloadedParts(effectiveUrl)
+            ) {
+                com.ariful.euthopiar.engine.StreamAcceleratorEngine.prewarmSelectedClickAsync(
+                    context = applicationContext,
+                    rawUrl = effectiveUrl,
+                    headers = safeHeaders,
+                    isHeavyHint = effectiveUrl.contains(".mkv", true) || uiPreferredQualityPref.contains("4k", true) || uiPreferredQualityPref.contains("2160", true),
+                    resumeMs = safeStartPos,
+                    durationMs = knownStreamDurationMs.coerceAtLeast(0L)
+                )
+            }
             val dsFactory: DataSource.Factory? = when {
                 isLocalOfflineFile -> localFileDataSourceFactory ?: DefaultDataSource.Factory(this)
                 useDirectNetworkOnly -> disguisedHlsFactory

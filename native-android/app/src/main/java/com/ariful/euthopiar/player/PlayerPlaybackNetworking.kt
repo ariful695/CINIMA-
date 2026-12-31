@@ -34,22 +34,22 @@ object PlayerPlaybackNetworking {
     private val is32BitDevice: Boolean = android.os.Build.SUPPORTED_64_BIT_ABIS.isEmpty()
 
     val sharedConnectionPool = ConnectionPool(
-        if (is32BitDevice) 18 else 28,
-        if (is32BitDevice) 4 else 5,
+        if (is32BitDevice) 24 else 40,
+        if (is32BitDevice) 5 else 7,
         TimeUnit.MINUTES
     )
 
     val sharedPlaybackDispatcher: okhttp3.Dispatcher by lazy {
         okhttp3.Dispatcher().apply {
-            maxRequests = if (is32BitDevice) 48 else 64
-            maxRequestsPerHost = if (is32BitDevice) 12 else 16
+            maxRequests = if (is32BitDevice) 64 else 96
+            maxRequestsPerHost = if (is32BitDevice) 16 else 24
         }
     }
 
     val probeDispatcher: okhttp3.Dispatcher by lazy {
         okhttp3.Dispatcher().apply {
-            maxRequests = if (is32BitDevice) 32 else 48
-            maxRequestsPerHost = if (is32BitDevice) 8 else 12
+            maxRequests = if (is32BitDevice) 40 else 64
+            maxRequestsPerHost = if (is32BitDevice) 12 else 16
         }
     }
 

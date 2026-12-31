@@ -1,13 +1,12 @@
 package com.ariful.euthopiar.ui.screens
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,13 +26,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -48,15 +48,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.request.ImageRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -65,7 +74,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -90,11 +98,8 @@ import com.ariful.euthopiar.engine.StreamAcceleratorEngine
 import com.ariful.euthopiar.player.PlayerPlaybackNetworking
 import com.ariful.euthopiar.player.StreamingPlaybackCacheManager
 import com.ariful.euthopiar.ui.components.Material3ExpressiveLoader
-import com.ariful.euthopiar.ui.components.ResilientTmdbImage
 import com.ariful.euthopiar.ui.components.ShimmerBox
 import com.ariful.euthopiar.ui.components.rememberSpringTapModifier
-import com.ariful.euthopiar.ui.theme.AvoColors
-import com.ariful.euthopiar.ui.theme.LocalAccentColor
 
 
 private class ProbeTiming {
@@ -134,9 +139,9 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
     val probeIndices = sources.mapIndexedNotNull { idx, source ->
         val clean = source.url.trim()
         if (!isP2pSource(source) && (clean.startsWith("https://", true) || clean.startsWith("http://", true))) idx else null
-    }.take(8).toSet()
+    }.take(10).toSet()
 
-    val gate = Semaphore(3)
+    val gate = Semaphore(4)
     sources.mapIndexed { idx, source ->
         async {
             if (!probeIndices.contains(idx)) {
@@ -1021,6 +1026,9 @@ private suspend fun resolveBestAutoplayStreamUncached(
     AutoplayStreamSelection(selected, ordered, latest.subtitles)
 }
 
+private fun serverSelectionKey(source: StreamSource): String =
+    "${source.url.trim().lowercase()}::${source.audioLanguage}::${source.id}"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ServerPickerSheet(
@@ -1031,7 +1039,6 @@ fun ServerPickerSheet(
     onDownloadStream: (StreamSource, List<StreamSource>) -> Unit = { _, _ -> },
     onDismiss: () -> Unit
 ) {
-    val accent = LocalAccentColor.current
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -1044,6 +1051,7 @@ fun ServerPickerSheet(
     var activeTypeFilter by remember(target) { mutableStateOf("All") }
     var activeQualityFilter by remember(target) { mutableStateOf("All") }
     var hideDeadServers by remember(target) { mutableStateOf(true) }
+    var selectedSourceKey by remember(target) { mutableStateOf<String?>(null) }
     var refreshSeed by remember(target) { mutableIntStateOf(0) }
     var preloadedRefreshTick by remember(target) { mutableIntStateOf(0) }
     val multiPartPrewarmed = remember(target, refreshSeed) { ConcurrentHashMap.newKeySet<String>() }
@@ -1057,6 +1065,7 @@ fun ServerPickerSheet(
         if (forceRefresh) {
             sources = emptyList()
             subtitles = emptyList()
+            selectedSourceKey = null
         }
         val isAnimeSheetTarget = AvoRepository.isLikelyAnimeTarget(
             target.item.genreIds,
@@ -1076,18 +1085,32 @@ fun ServerPickerSheet(
                         !PlayerPlaybackNetworking.isStreamUrlLikelyExpired(it.url)
                 }
                 .take(maxTargets)
-                .forEach { topSrc ->
+                .forEachIndexed { rankIdx, topSrc ->
                     val key = topSrc.url.trim()
                     if (multiPartPrewarmed.add(key)) {
-                        StreamingPlaybackCacheManager.prebufferFastDirectMultiPartAsync(
-                            context = context,
-                            rawUrl = topSrc.url,
-                            headers = topSrc.headers,
-                            isHeavyHint = StreamAcceleratorEngine.isHeavyLink(topSrc),
-                            onComplete = { ok ->
-                                if (ok) preloadedRefreshTick++
-                            }
-                        )
+                        if (rankIdx == 0) {
+                            StreamAcceleratorEngine.prewarmSelectedClickAsync(
+                                context = context,
+                                rawUrl = topSrc.url,
+                                headers = topSrc.headers,
+                                isHeavyHint = StreamAcceleratorEngine.isHeavyLink(topSrc),
+                                resumeMs = target.effectiveInitialTimeMs,
+                                onComplete = { ok ->
+                                    if (ok) preloadedRefreshTick++
+                                }
+                            )
+                        } else {
+                            StreamingPlaybackCacheManager.prebufferFastDirectMultiPartAsync(
+                                context = context,
+                                rawUrl = topSrc.url,
+                                headers = topSrc.headers,
+                                isHeavyHint = StreamAcceleratorEngine.isHeavyLink(topSrc),
+                                resumeMs = target.effectiveInitialTimeMs,
+                                onComplete = { ok ->
+                                    if (ok) preloadedRefreshTick++
+                                }
+                            )
+                        }
                     }
                 }
         }
@@ -1126,6 +1149,9 @@ fun ServerPickerSheet(
                         withContext(Dispatchers.Main) {
                             sources = sorted
                             isFastLoading = false
+                            if (selectedSourceKey == null && sorted.isNotEmpty()) {
+                                selectedSourceKey = serverSelectionKey(sorted.first())
+                            }
                         }
                         triggerTopMultiPartWarmup(
                             sorted.filter { it.isReachable == true }.ifEmpty { sorted },
@@ -1136,7 +1162,7 @@ fun ServerPickerSheet(
                                 !it.url.startsWith("stremio-lazy://", true) &&
                                 it.isReachable == null &&
                                 probedOrInFlight.add(it.url.trim())
-                        }.take(6)
+                        }.take(10)
                         if (toProbeNow.isNotEmpty()) {
                             launch(Dispatchers.IO) {
                                 withContext(Dispatchers.Main) { isBenchmarking = true }
@@ -1184,7 +1210,7 @@ fun ServerPickerSheet(
                 !it.url.startsWith("stremio-lazy://", true) &&
                 it.isReachable == null &&
                 probedOrInFlight.add(it.url.trim())
-        }.take(6)
+        }.take(10)
         if (remainingUnprobed.isNotEmpty()) {
             isBenchmarking = true
             val probed = benchmarkServerSources(remainingUnprobed)
@@ -1197,6 +1223,9 @@ fun ServerPickerSheet(
                 mergeAndSort(finalRaw)
             }
             sources = mergedFinal
+            if (selectedSourceKey == null && mergedFinal.isNotEmpty()) {
+                selectedSourceKey = serverSelectionKey(mergedFinal.first())
+            }
             triggerTopMultiPartWarmup(
                 mergedFinal.filter { it.isReachable == true }.ifEmpty { mergedFinal },
                 maxTargets = 2
@@ -1261,277 +1290,279 @@ fun ServerPickerSheet(
         else sortSourcesLikeWebsite(healthFiltered, target.item.title, selectedLanguage, preferredQuality)
     }
 
-    val emeraldCta = Color(0xFF10B981)
-    val emeraldTextDark = Color(0xFF03150E)
-    val emeraldTintBg = Color(0xFF112C24)
-    val emeraldTintBorder = Color(0xFF34D399)
-    val emeraldTintText = Color(0xFF6EE7B7)
-    val pillInactiveBg = Color(0xFF141A26)
-    val pillInactiveBorder = Color(0x26FFFFFF)
+    val activeSelectedSource = remember(filteredSources, selectedSourceKey) {
+        filteredSources.firstOrNull { serverSelectionKey(it) == selectedSourceKey }
+            ?: filteredSources.firstOrNull()
+    }
+
+    // Mockup Obsidian-Violet color palette
+    val sheetBg = Color(0xFF12111D)
+    val cardBg = Color(0xFF1C1B2A)
+    val cardBorder = Color(0xFF2B2A3E)
+    val violetStart = Color(0xFF7C3AED)
+    val violetEnd = Color(0xFF9333EA)
+    val violetAccent = Color(0xFF8B5CF6)
+    val violetLight = Color(0xFFA855F7)
+    val violetGradient = remember { Brush.horizontalGradient(listOf(violetStart, violetEnd)) }
+    val subtleText = Color(0xFF9CA3AF)
+
+    val fastestLatencyMs = remember(filteredSources) {
+        filteredSources.mapNotNull { it.responseMs ?: it.pingMs }.filter { it > 0L }.minOrNull()
+    }
+    val bestQualityLabel = remember(filteredSources) {
+        val bestRank = filteredSources.maxOfOrNull { websiteQualityRank(it.quality) } ?: 2
+        when {
+            bestRank >= 4 -> "4K"
+            bestRank == 3 -> "1080p"
+            bestRank == 2 -> "720p"
+            else -> "480p"
+        }
+    }
+    val healthLabel = remember(filteredSources, fastestLatencyMs) {
+        val reachableCount = filteredSources.count { it.isReachable == true }
+        val ms = fastestLatencyMs
+        when {
+            filteredSources.isEmpty() -> "Scanning"
+            (ms != null && ms <= 120L) || reachableCount >= 2 || filteredSources.any(::isFastDirectShowcaseSource) -> "Excellent"
+            reachableCount >= 1 || (ms != null && ms <= 250L) -> "Good"
+            else -> "Stable"
+        }
+    }
+    val healthColor = when (healthLabel) {
+        "Excellent", "Good" -> Color(0xFF22C55E)
+        "Stable" -> Color(0xFFFACC15)
+        else -> subtleText
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF0A0E17),
-        contentColor = Color.White
+        containerColor = sheetBg,
+        contentColor = Color.White,
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 12.dp, bottom = 6.dp)
+                    .width(40.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xFF4A495C))
+            )
+        }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 22.dp),
+                .padding(bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Compact Obsidian Header with Poster + Eyebrow + Controls
+            // Header Row matching mockup: Purple gradient server rack icon + "Server Selection" + Subtitle + Compact action controls
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val serverBase = remember(repository) { repository.baseUrl() }
                 Box(
                     modifier = Modifier
-                        .width(48.dp)
-                        .height(68.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(pillInactiveBg)
-                        .border(1.dp, pillInactiveBorder, RoundedCornerShape(10.dp))
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(violetGradient),
+                    contentAlignment = Alignment.Center
                 ) {
-                    ResilientTmdbImage(
-                        primaryPath = target.item.posterPath,
-                        secondaryPath = target.item.backdropPath,
-                        size = "w185",
-                        serverBaseUrl = serverBase,
-                        contentDescription = target.item.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                    StackedServerIcon(
+                        color = Color.White,
+                        holeColor = violetStart,
+                        sizeDp = 21.dp
                     )
                 }
 
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     Text(
-                        text = "SELECT AUDIO & QUALITY",
-                        color = emeraldTintBorder,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 1.sp
-                    )
-                    Text(
-                        text = target.item.title,
-                        color = Color(0xFFF8FAFC),
-                        fontSize = 16.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
+                        text = "Server Selection",
+                        color = Color.White,
+                        fontSize = 18.5.sp,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val subLabel = if (target.item.mediaType == MediaType.TV) {
-                        buildString {
-                            append("Season ${target.seasonNumber ?: 1} · Episode ${target.episodeNumber ?: 1}")
-                            if (!target.episodeTitle.isNullOrBlank()) append(" — ${target.episodeTitle}")
-                        }
-                    } else {
-                        "${target.item.releaseDate.take(4).ifBlank { "Movie" }} · Tap any server to play"
+                    val subtitleDisplay = when {
+                        isFastLoading && sources.isEmpty() -> "Finding fastest streams for smooth playback..."
+                        else -> "Choose the best server for smooth playback"
                     }
                     Text(
-                        text = subLabel,
-                        color = Color(0xFF94A3B8),
+                        text = subtitleDisplay,
+                        color = subtleText,
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(pillInactiveBg)
-                            .border(1.dp, pillInactiveBorder, CircleShape)
-                            .clickable { onDismiss() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.Close, "Close", tint = Color(0xFFE2E8F0), modifier = Modifier.size(16.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (activeSelectedSource != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(cardBg)
+                                .border(1.dp, cardBorder, CircleShape)
+                                .clickable { onDownloadStream(activeSelectedSource, sources) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudDownload,
+                                contentDescription = "Download Selected Server",
+                                tint = Color(0xFF38BDF8),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                     Box(
                         modifier = Modifier
                             .size(32.dp)
                             .clip(CircleShape)
-                            .background(pillInactiveBg)
-                            .border(1.dp, pillInactiveBorder, CircleShape)
+                            .background(cardBg)
+                            .border(1.dp, cardBorder, CircleShape)
                             .clickable { refreshSeed++ },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.Refresh, "Refresh", tint = Color(0xFFE2E8F0), modifier = Modifier.size(16.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh Servers",
+                            tint = Color(0xFFE2E8F0),
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
-                }
-            }
-
-            // Row 1: Dynamic Audio Language Filter Pills (Primary Emerald Active)
-            if (languageCounts.isNotEmpty()) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    item(key = "lang-all") {
-                        val active = selectedLanguage == "All"
-                        Box(
-                            modifier = Modifier
-                                .height(30.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(if (active) emeraldCta else pillInactiveBg)
-                                .border(1.dp, if (active) emeraldTintBorder else pillInactiveBorder, RoundedCornerShape(50))
-                                .clickable { selectedLanguage = "All" }
-                                .padding(horizontal = 12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "All Audio (${sources.size})",
-                                color = if (active) emeraldTextDark else Color(0xFFCBD5E1),
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                    items(languageCounts.entries.toList(), key = { "lang-${it.key}" }) { (lang, count) ->
-                        val active = selectedLanguage == lang
-                        val displayLabel = if (lang == "Dual Audio") "Dual (Hi+/Bn+)" else lang
-                        Box(
-                            modifier = Modifier
-                                .height(30.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(if (active) emeraldCta else pillInactiveBg)
-                                .border(1.dp, if (active) emeraldTintBorder else pillInactiveBorder, RoundedCornerShape(50))
-                                .clickable { selectedLanguage = lang }
-                                .padding(horizontal = 12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "$displayLabel ($count)",
-                                color = if (active) emeraldTextDark else Color(0xFFCBD5E1),
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Row 2: Source Engine Filter Pills (Unified Obsidian-Emerald Tint)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                items(listOf("All", "Fast Direct", "Nuvio", "Stremio", "CloudStream", "Verified")) { filter ->
-                    val active = activeTypeFilter == filter
                     Box(
                         modifier = Modifier
-                            .height(29.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(if (active) emeraldTintBg else pillInactiveBg)
-                            .border(1.dp, if (active) emeraldTintBorder else pillInactiveBorder, RoundedCornerShape(50))
-                            .clickable { activeTypeFilter = filter }
-                            .padding(horizontal = 12.dp),
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(cardBg)
+                            .border(1.dp, cardBorder, CircleShape)
+                            .clickable { onDismiss() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = filter,
-                            color = if (active) emeraldTintText else Color(0xFFCBD5E1),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = Color(0xFFE2E8F0),
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
             }
 
-            // Row 3: Quality Filter Pills (Unified Obsidian-Emerald Tint)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                items(listOf("All", "4K", "1080p", "720p", "480p")) { filter ->
-                    val active = activeQualityFilter == filter
-                    Box(
-                        modifier = Modifier
-                            .height(29.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(if (active) emeraldTintBg else pillInactiveBg)
-                            .border(1.dp, if (active) emeraldTintBorder else pillInactiveBorder, RoundedCornerShape(50))
-                            .clickable { activeQualityFilter = filter }
-                            .padding(horizontal = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = filter,
-                            color = if (active) emeraldTintText else Color(0xFFCBD5E1),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-
-            // Scan Progress & Subtitles Indicator
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (isFastLoading || isFullScanning || isBenchmarking) {
-                        Material3ExpressiveLoader(
-                            size = 17.dp,
-                            color = emeraldCta
-                        )
-                        Text(
-                            text = when {
-                                sources.isEmpty() -> "Finding fast direct streams..."
-                                isBenchmarking -> "Checking & preloading top servers..."
-                                else -> "Adding remaining providers..."
-                            },
-                            color = Color(0xFF94A3B8),
-                            fontSize = 11.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    } else {
-                        Text(
-                            text = "${filteredSources.size} server${if (filteredSources.size == 1) "" else "s"} ready",
-                            color = emeraldTintBorder,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (deadOrBrokenCount > 0) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(if (hideDeadServers) pillInactiveBg else Color(0x557F1D1D))
-                                .border(1.dp, pillInactiveBorder, RoundedCornerShape(50))
-                                .clickable { hideDeadServers = !hideDeadServers }
-                                .padding(horizontal = 9.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = if (hideDeadServers) "Show $deadOrBrokenCount offline" else "Hide offline ($deadOrBrokenCount)",
-                                color = Color(0xFFCBD5E1),
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.SemiBold
+            // Compact Filter Pills Strip (Audio + Source Engine + Quality) styled cleanly in Obsidian-Violet
+            if (sources.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (languageCounts.isNotEmpty()) {
+                        item(key = "lang-all") {
+                            val active = selectedLanguage == "All"
+                            PickerFilterChip(
+                                label = "All (${sources.size})",
+                                active = active,
+                                cardBg = cardBg,
+                                cardBorder = cardBorder,
+                                activeColor = violetStart,
+                                onClick = { selectedLanguage = "All" }
+                            )
+                        }
+                        items(languageCounts.entries.toList(), key = { "lang-${it.key}" }) { (lang, count) ->
+                            val active = selectedLanguage == lang
+                            val displayLabel = if (lang == "Dual Audio") "Dual" else lang
+                            PickerFilterChip(
+                                label = "$displayLabel ($count)",
+                                active = active,
+                                cardBg = cardBg,
+                                cardBorder = cardBorder,
+                                activeColor = violetStart,
+                                onClick = { selectedLanguage = if (active) "All" else lang }
                             )
                         }
                     }
-                    if (subtitles.isNotEmpty()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(Icons.Rounded.Subtitles, null, tint = Color(0xFF94A3B8), modifier = Modifier.size(14.dp))
+                    items(listOf("Fast Direct", "Nuvio", "Stremio", "CloudStream"), key = { "type-$it" }) { typeFilter ->
+                        val active = activeTypeFilter == typeFilter
+                        PickerFilterChip(
+                            label = typeFilter,
+                            active = active,
+                            cardBg = cardBg,
+                            cardBorder = cardBorder,
+                            activeColor = violetStart,
+                            onClick = { activeTypeFilter = if (active) "All" else typeFilter }
+                        )
+                    }
+                    items(listOf("4K", "1080p", "720p"), key = { "qual-$it" }) { qFilter ->
+                        val active = activeQualityFilter == qFilter
+                        PickerFilterChip(
+                            label = qFilter,
+                            active = active,
+                            cardBg = cardBg,
+                            cardBorder = cardBorder,
+                            activeColor = violetStart,
+                            onClick = { activeQualityFilter = if (active) "All" else qFilter }
+                        )
+                    }
+                }
+            }
+
+            // Optional Subtle Scan / Subtitle / Offline Status Line
+            if (isFastLoading || isFullScanning || isBenchmarking || subtitles.isNotEmpty() || deadOrBrokenCount > 0) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        if (isFastLoading || isFullScanning || isBenchmarking) {
+                            Material3ExpressiveLoader(size = 15.dp, color = violetLight)
                             Text(
-                                text = "${subtitles.size} subs",
-                                color = Color(0xFF94A3B8),
-                                fontSize = 11.5.sp
+                                text = when {
+                                    sources.isEmpty() -> "Scanning fast direct servers..."
+                                    isBenchmarking -> "Testing latency & preloading..."
+                                    else -> "Loading remaining servers..."
+                                },
+                                color = subtleText,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                        } else {
+                            Text(
+                                text = "${filteredSources.size} server${if (filteredSources.size == 1) "" else "s"} available · Tap again to play fast",
+                                color = subtleText,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (deadOrBrokenCount > 0) {
+                            Text(
+                                text = if (hideDeadServers) "+$deadOrBrokenCount hidden" else "Hide offline",
+                                color = violetLight,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable { hideDeadServers = !hideDeadServers }
+                            )
+                        }
+                        if (subtitles.isNotEmpty()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(Icons.Rounded.Subtitles, null, tint = subtleText, modifier = Modifier.size(13.dp))
+                                Text(text = "${subtitles.size}", color = subtleText, fontSize = 11.sp)
+                            }
                         }
                     }
                 }
@@ -1541,58 +1572,58 @@ fun ServerPickerSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 180.dp, max = 520.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 12.dp)
+                    .heightIn(min = 170.dp, max = 380.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
+                contentPadding = PaddingValues(vertical = 2.dp)
             ) {
                 if (isFastLoading && sources.isEmpty()) {
                     item(key = "m3FastLoader") {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 12.dp, bottom = 8.dp),
+                                .padding(top = 12.dp, bottom = 6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Material3ExpressiveLoader(size = 40.dp, color = emeraldCta)
+                            Material3ExpressiveLoader(size = 38.dp, color = violetAccent)
                             Text(
-                                text = "Finding fastest direct streams...",
-                                color = Color(0xFF94A3B8),
+                                text = "Finding fastest direct servers...",
+                                color = subtleText,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium
                             )
                         }
                     }
                     items(3) {
-                        ShimmerBox(modifier = Modifier.fillMaxWidth().height(72.dp))
+                        ShimmerBox(modifier = Modifier.fillMaxWidth().height(66.dp))
                     }
                 } else if (filteredSources.isEmpty() && !isFullScanning) {
                     item(key = "noServers") {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(pillInactiveBg)
-                                .border(1.dp, pillInactiveBorder, RoundedCornerShape(16.dp))
-                                .padding(20.dp),
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(cardBg)
+                                .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
+                                .padding(18.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "No matching streams found right now.",
+                                text = "No matching servers found.",
                                 color = Color.White,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "Check Settings -> Providers to ensure Hindi, Bengali & English providers are enabled.",
-                                color = Color(0xFF94A3B8),
+                                text = "Try resetting filters or refreshing providers.",
+                                color = subtleText,
                                 fontSize = 12.sp
                             )
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(emeraldCta)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(violetGradient)
                                     .clickable {
                                         selectedLanguage = "All"
                                         activeTypeFilter = "All"
@@ -1601,356 +1632,626 @@ fun ServerPickerSheet(
                                     }
                                     .padding(horizontal = 18.dp, vertical = 9.dp)
                             ) {
-                                Text("Retry All Providers", color = emeraldTextDark, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("Retry All Providers", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 } else {
-                    itemsIndexed(filteredSources, key = { _, it -> "${it.url.trim().lowercase()}::${it.audioLanguage}::${it.id}" }) { idx, src ->
+                    itemsIndexed(filteredSources, key = { _, it -> serverSelectionKey(it) }) { idx, src ->
+                        val itemKey = serverSelectionKey(src)
+                        val isSelected = activeSelectedSource != null && serverSelectionKey(activeSelectedSource) == itemKey
                         ServerSourceCard(
                             source = src,
                             index = idx,
+                            isSelected = isSelected,
                             preloadedTick = preloadedRefreshTick,
                             onClick = {
                                 if (!isP2pSource(src) && src.url.startsWith("http", true) && !src.url.startsWith("stremio-lazy://", true)) {
-                                    StreamingPlaybackCacheManager.prebufferFastDirectMultiPartAsync(
+                                    StreamAcceleratorEngine.prewarmSelectedClickAsync(
                                         context = context,
                                         rawUrl = src.url,
                                         headers = src.headers,
                                         isHeavyHint = StreamAcceleratorEngine.isHeavyLink(src),
-                                        allowDuringPlayback = true
+                                        resumeMs = target.effectiveInitialTimeMs,
+                                        onComplete = { ok ->
+                                            if (ok) preloadedRefreshTick++
+                                        }
                                     )
                                 }
-                                onSelectStream(src, sources, subtitles)
-                            },
-                            onDownload = { onDownloadStream(src, sources) }
+                                if (isSelected) {
+                                    onSelectStream(src, sources, subtitles)
+                                } else {
+                                    selectedSourceKey = itemKey
+                                }
+                            }
                         )
                     }
+                }
+            }
+
+            // 3-Column Summary Telemetry Box (Server Health | Best Quality | Fastest Response)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(cardBg)
+                    .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VerifiedUser,
+                        contentDescription = null,
+                        tint = Color(0xFF22C55E),
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Column {
+                        Text("Server Health", color = subtleText, fontSize = 10.sp, maxLines = 1)
+                        Text(healthLabel, color = healthColor, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                }
+
+                Box(modifier = Modifier.width(1.dp).height(26.dp).background(cardBorder))
+
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PurpleDiamondIcon(color = violetLight, sizeDp = 19.dp)
+                    Spacer(Modifier.width(7.dp))
+                    Column {
+                        Text("Best Quality", color = subtleText, fontSize = 10.sp, maxLines = 1)
+                        Text(bestQualityLabel, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                }
+
+                Box(modifier = Modifier.width(1.dp).height(26.dp).background(cardBorder))
+
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = null,
+                        tint = Color(0xFFFACC15),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Column {
+                        Text("Fastest Response", color = subtleText, fontSize = 10.sp, maxLines = 1)
+                        Text(
+                            text = fastestLatencyMs?.let { "$it ms" } ?: "Ready",
+                            color = Color(0xFF22C55E),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // Primary Full-Width Purple Gradient CTA Button
+            val playEnabled = activeSelectedSource != null
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .alpha(if (playEnabled) 1f else 0.55f)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(violetGradient)
+                    .clickable(enabled = playEnabled) {
+                        val chosen = activeSelectedSource ?: return@clickable
+                        if (!isP2pSource(chosen) && chosen.url.startsWith("http", true) && !chosen.url.startsWith("stremio-lazy://", true)) {
+                            StreamAcceleratorEngine.prewarmSelectedClickAsync(
+                                context = context,
+                                rawUrl = chosen.url,
+                                headers = chosen.headers,
+                                isHeavyHint = StreamAcceleratorEngine.isHeavyLink(chosen),
+                                resumeMs = target.effectiveInitialTimeMs
+                            )
+                        }
+                        onSelectStream(chosen, sources, subtitles)
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "Play with Selected Server",
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PickerFilterChip(
+    label: String,
+    active: Boolean,
+    cardBg: Color,
+    cardBorder: Color,
+    activeColor: Color,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .height(27.dp)
+            .clip(RoundedCornerShape(50))
+            .background(if (active) activeColor else cardBg)
+            .border(1.dp, if (active) Color(0xFFA855F7) else cardBorder, RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (active) Color.White else Color(0xFFD1D5DB),
+            fontSize = 11.sp,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+private fun StackedServerIcon(
+    color: Color,
+    holeColor: Color,
+    sizeDp: Dp
+) {
+    Canvas(modifier = Modifier.size(sizeDp)) {
+        val w = size.width
+        val h = size.height
+        val barH = h * 0.24f
+        val gap = h * 0.14f
+        val corner = CornerRadius(barH * 0.35f, barH * 0.35f)
+        for (i in 0..2) {
+            val top = i * (barH + gap)
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(0f, top),
+                size = Size(w, barH),
+                cornerRadius = corner
+            )
+            val dotR = barH * 0.18f
+            drawCircle(
+                color = holeColor,
+                radius = dotR,
+                center = Offset(w * 0.20f, top + barH * 0.5f)
+            )
+            drawCircle(
+                color = holeColor,
+                radius = dotR,
+                center = Offset(w * 0.36f, top + barH * 0.5f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun OutlinedPlayTriangleIcon(
+    color: Color,
+    sizeDp: Dp
+) {
+    Canvas(modifier = Modifier.size(sizeDp)) {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.22f, h * 0.12f)
+            lineTo(w * 0.86f, h * 0.50f)
+            lineTo(w * 0.22f, h * 0.88f)
+            close()
+        }
+        drawPath(
+            path = path,
+            color = color,
+            style = Stroke(
+                width = w * 0.11f,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
+        )
+    }
+}
+
+@Composable
+private fun PurpleDiamondIcon(
+    color: Color,
+    sizeDp: Dp
+) {
+    Canvas(modifier = Modifier.size(sizeDp)) {
+        val w = size.width
+        val h = size.height
+        val outer = Path().apply {
+            moveTo(w * 0.26f, h * 0.16f)
+            lineTo(w * 0.74f, h * 0.16f)
+            lineTo(w * 0.94f, h * 0.42f)
+            lineTo(w * 0.50f, h * 0.88f)
+            lineTo(w * 0.06f, h * 0.42f)
+            close()
+        }
+        drawPath(outer, color = color.copy(alpha = 0.28f))
+        drawPath(
+            outer,
+            color = color,
+            style = Stroke(width = w * 0.085f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawLine(color, Offset(w * 0.08f, h * 0.42f), Offset(w * 0.92f, h * 0.42f), strokeWidth = w * 0.075f)
+        drawLine(color, Offset(w * 0.34f, h * 0.16f), Offset(w * 0.50f, h * 0.86f), strokeWidth = w * 0.065f)
+        drawLine(color, Offset(w * 0.66f, h * 0.16f), Offset(w * 0.50f, h * 0.86f), strokeWidth = w * 0.065f)
+    }
+}
+
+@Composable
+private fun SignalStrengthBars(
+    latencyMs: Long?,
+    isReachable: Boolean?,
+    isFastPriority: Boolean
+) {
+    val activeBars = when {
+        isReachable == false -> 1
+        latencyMs != null && latencyMs <= 80L -> 4
+        latencyMs != null && latencyMs <= 160L -> 3
+        latencyMs != null -> 2
+        isFastPriority -> 4
+        else -> 3
+    }
+    val activeColor = when {
+        isReachable == false -> Color(0xFFF87171)
+        latencyMs != null && latencyMs <= 80L -> Color(0xFF22C55E)
+        latencyMs != null && latencyMs <= 160L -> Color(0xFFF59E0B)
+        latencyMs != null -> Color(0xFFE2E8F0)
+        isFastPriority -> Color(0xFF22C55E)
+        else -> Color(0xFF94A3B8)
+    }
+    val inactiveColor = Color(0xFF3A394C)
+
+    Canvas(modifier = Modifier.width(17.dp).height(13.dp)) {
+        val barWidth = size.width / 6.2f
+        val gap = (size.width - (barWidth * 4f)) / 3f
+        val heights = floatArrayOf(0.32f, 0.54f, 0.76f, 1.0f)
+        for (i in 0..3) {
+            val bh = size.height * heights[i]
+            val x = i * (barWidth + gap)
+            val y = size.height - bh
+            drawRoundRect(
+                color = if (i < activeBars) activeColor else inactiveColor,
+                topLeft = Offset(x, y),
+                size = Size(barWidth, bh),
+                cornerRadius = CornerRadius(barWidth * 0.45f, barWidth * 0.45f)
+            )
+        }
+    }
+}
+
 @Composable
 private fun ServerSourceCard(
     source: StreamSource,
     index: Int = 0,
+    isSelected: Boolean = false,
     preloadedTick: Int = 0,
-    onClick: () -> Unit,
-    onDownload: () -> Unit = {}
+    onClick: () -> Unit
 ) {
-    val tapMod = rememberSpringTapModifier(onClick = onClick, scaleDown = 0.98f)
-    val providerDisplayName = remember(source.providerName, source.id, source.label, source.url) {
-        if (isPlavioHdSource(source)) "PALVIO HD" else source.providerName.ifBlank { "Direct" }
+    val tapMod = rememberSpringTapModifier(onClick = onClick, scaleDown = 0.985f)
+    val isShowcase = remember(source.url, source.providerName, source.id) {
+        isFastDirectShowcaseSource(source)
     }
-    val isFastShowcase = isFastDirectShowcaseSource(source)
+    val isDirectMp4 = remember(source.url, source.format) {
+        isDirectMp4Source(source)
+    }
+    val srcType = remember(source.id, source.format, source.providerName) {
+        websiteSourceType(source)
+    }
+    val providerDisplayName = remember(source.providerName, source.id, source.label, source.url) {
+        if (isPlavioHdSource(source)) "PALVIO HD"
+        else source.providerName.ifBlank { source.label.ifBlank { "Direct Server" } }
+    }
     val isPartCached = remember(source.url, preloadedTick) {
         StreamingPlaybackCacheManager.hasPreloadedParts(source.url)
     }
-    val qLabel = remember(source.quality) {
+
+    val qualityShortBadge = remember(source.quality) {
         val u = source.quality.uppercase()
         when {
             u.contains("4K") || u.contains("2160") -> "4K"
-            u.contains("1080") || u.contains("FHD") -> "1080P"
-            u.contains("720") -> "720P"
-            u.contains("480") -> "480P"
-            u.contains("360") -> "360P"
-            else -> u.ifBlank { "HD" }.take(5)
+            u.contains("1080") || u.contains("FHD") -> "HD"
+            u.contains("720") -> "HD"
+            u.contains("480") || u.contains("360") -> "SD"
+            else -> "HD"
         }
     }
-    val formatTag = remember(source.format, source.url) {
-        val f = source.format.uppercase()
-        val u = source.url.lowercase()
+    val resolutionText = remember(source.quality) {
+        val u = source.quality.uppercase()
         when {
-            f == "HLS" || u.contains(".m3u8") || u.contains("chunklist") -> "HLS"
-            f == "MP4" || u.contains(".mp4") -> "MP4"
-            f == "MKV" || u.contains(".mkv") -> "MKV"
-            f == "DASH" || u.contains(".mpd") -> "DASH"
-            else -> "DIR"
+            u.contains("4K") || u.contains("2160") -> "4K"
+            u.contains("1080") || u.contains("FHD") -> "1080p"
+            u.contains("720") -> "720p"
+            u.contains("480") -> "480p"
+            u.contains("360") -> "360p"
+            else -> "1080p"
         }
     }
-    val qColor = when {
-        qLabel == "4K" -> Color(0xFFF59E0B)
-        qLabel == "1080P" -> Color(0xFF34D399)
-        else -> Color(0xFF38BDF8)
+    val speedDescriptor = remember(source.isReachable, isShowcase, isPartCached, source.pingMs, source.responseMs, resolutionText) {
+        val ms = source.responseMs ?: source.pingMs
+        when {
+            source.isReachable == false -> "Offline Mirror"
+            isPartCached -> "Instant Ready"
+            isShowcase -> "Ultra Fast"
+            ms != null && ms <= 60L -> "Ultra Fast"
+            ms != null && ms <= 120L -> "High Quality"
+            resolutionText == "480p" || resolutionText == "360p" -> "Low Data"
+            isDirectMp4 -> "Fast"
+            else -> "Stable"
+        }
     }
-    val cardBg = when {
-        isPartCached || (isFastShowcase && index == 0) -> Color(0xFF0F1D1B)
-        else -> Color(0xFF121722)
+    val langSuffix = remember(source.audioLanguage) {
+        val lang = source.audioLanguage.trim()
+        if (lang.isBlank() || lang.equals("Original", true)) "" else " • $lang"
     }
-    val cardBorder = when {
-        source.isReachable == false -> Color(0xFFF87171).copy(alpha = 0.42f)
-        isPartCached -> Color(0xFF10B981).copy(alpha = 0.65f)
-        isFastShowcase -> Color(0xFF10B981).copy(alpha = 0.36f)
-        else -> Color(0x1EFFFFFF)
+    val sizeSuffix = remember(source.sizeLabel) {
+        val s = source.sizeLabel?.trim().orEmpty()
+        if (s.isBlank()) "" else " • $s"
+    }
+    val subtitleLine = remember(resolutionText, speedDescriptor, langSuffix, sizeSuffix) {
+        "$resolutionText • $speedDescriptor$langSuffix$sizeSuffix"
     }
 
-    Row(
+    val measuredMs = source.responseMs ?: source.pingMs
+    val latencyLabel = when {
+        source.isReachable == false -> "Offline"
+        measuredMs != null -> "$measuredMs ms"
+        isPartCached -> "Ready"
+        isShowcase -> "Fast"
+        else -> "Ready"
+    }
+    val latencyColor = when {
+        source.isReachable == false -> Color(0xFFF87171)
+        measuredMs != null && measuredMs <= 80L -> Color(0xFF22C55E)
+        measuredMs != null && measuredMs <= 160L -> Color(0xFFFACC15)
+        measuredMs != null -> Color(0xFFE2E8F0)
+        isPartCached || isShowcase -> Color(0xFF22C55E)
+        else -> Color(0xFF9CA3AF)
+    }
+
+    val iconKind = remember(isShowcase, isDirectMp4, srcType, index) {
+        when {
+            isShowcase && (index == 0 || isPlavioHdSource(source)) -> 0 // Violet Play triangle outline
+            isDirectMp4 || source.providerName.contains("mirror", true) || source.providerName.contains("cloud", true) -> 1 // Sky-blue CloudDownload
+            srcType == "Nuvio" -> 2 // Coral/Red Lightning Bolt
+            srcType == "Stremio" -> 3 // Cyan Globe
+            srcType == "CloudStream" -> 4 // Magenta Stacked Server
+            else -> when (index % 5) {
+                0 -> 0
+                1 -> 1
+                2 -> 2
+                3 -> 3
+                else -> 4
+            }
+        }
+    }
+
+    val shape = RoundedCornerShape(14.dp)
+    val selectedGradient = remember {
+        Brush.horizontalGradient(listOf(Color(0xFF241645), Color(0xFF1A1432)))
+    }
+    val unselectedBg = Color(0xFF1C1B2A)
+    val cardBorderColor = when {
+        isSelected -> Color(0xFF8B5CF6)
+        source.isReachable == false -> Color(0xFFF87171).copy(alpha = 0.45f)
+        else -> Color(0xFF29283B)
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .wrapContentHeight()
             .then(tapMod)
-            .clip(RoundedCornerShape(14.dp))
-            .background(cardBg)
-            .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
-            .padding(horizontal = 12.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+            .clip(shape)
+            .clipToBounds()
+            .then(
+                if (isSelected) Modifier.background(selectedGradient)
+                else Modifier.background(unselectedBg)
+            )
+            .border(if (isSelected) 1.5.dp else 1.dp, cardBorderColor, shape)
     ) {
-        // Left: Compact Quality + Format Badge (fixed 48dp width so center column gets maximum room)
-        Column(
-            modifier = Modifier
-                .width(48.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(qColor.copy(alpha = 0.14f))
-                .border(1.dp, qColor.copy(alpha = 0.38f), RoundedCornerShape(10.dp))
-                .padding(vertical = 7.dp, horizontal = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(1.dp)
-        ) {
-            Text(
-                text = qLabel,
-                color = qColor,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Black,
-                maxLines = 1,
-                softWrap = false
-            )
-            Text(
-                text = formatTag,
-                color = qColor.copy(alpha = 0.80f),
-                fontSize = 8.5.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false
-            )
+        // Top-Right Purple Corner Ribbon with White Star on Selected Card (exact mockup match)
+        if (isSelected) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(34.dp)
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cornerPath = Path().apply {
+                        moveTo(0f, 0f)
+                        lineTo(size.width, 0f)
+                        lineTo(size.width, size.height)
+                        close()
+                    }
+                    drawPath(cornerPath, color = Color(0xFF8B5CF6))
+                }
+                Icon(
+                    imageVector = Icons.Rounded.Star,
+                    contentDescription = "Selected Server",
+                    tint = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 4.dp, end = 4.dp)
+                        .size(11.dp)
+                )
+            }
         }
 
-        // Center: Balanced 3-Line Hierarchy with FlowRow chips (never crushes provider name or wraps letters)
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Line 1: Title + Verified badge
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            // Left Colored Provider / Type Icon matching screenshot rows
+            Box(
+                modifier = Modifier.size(32.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = source.label,
-                    color = Color(0xFFF8FAFC),
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                if (source.isVerified || isFastShowcase) {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = "Verified Direct",
-                        tint = Color(0xFF34D399),
-                        modifier = Modifier.size(14.dp)
+                when (iconKind) {
+                    0 -> OutlinedPlayTriangleIcon(color = Color(0xFF8B5CF6), sizeDp = 24.dp)
+                    1 -> Icon(
+                        imageVector = Icons.Rounded.CloudDownload,
+                        contentDescription = null,
+                        tint = Color(0xFF38BDF8),
+                        modifier = Modifier.size(26.dp)
+                    )
+                    2 -> Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = null,
+                        tint = Color(0xFFF43F5E),
+                        modifier = Modifier.size(27.dp)
+                    )
+                    3 -> Icon(
+                        imageVector = Icons.Rounded.Language,
+                        contentDescription = null,
+                        tint = Color(0xFF0EA5E9),
+                        modifier = Modifier.size(25.dp)
+                    )
+                    else -> StackedServerIcon(
+                        color = Color(0xFFD946EF),
+                        holeColor = if (isSelected) Color(0xFF20153C) else unselectedBg,
+                        sizeDp = 22.dp
                     )
                 }
             }
 
-            // Line 2: FlowRow Metadata Chips (Provider always visible + Fast/Cached + Language + Size)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+            Spacer(Modifier.width(12.dp))
+
+            // Center Column: Provider Name + HD/4K Pill & Clean Subtitle
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                // Provider Badge
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (isFastShowcase) Color(0xFF132924) else Color(0xFF1A2233))
-                        .border(
-                            1.dp,
-                            if (isFastShowcase) Color(0x5534D399) else Color(0x22FFFFFF),
-                            RoundedCornerShape(6.dp)
-                        )
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = providerDisplayName,
-                        color = if (isFastShowcase) Color(0xFF6EE7B7) else Color(0xFFE2E8F0),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
-                }
-
-                // Speed / Multi-Part Cache Badge
-                if (isPartCached) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFF10B981).copy(alpha = 0.22f))
-                            .border(1.dp, Color(0xFF34D399).copy(alpha = 0.55f), RoundedCornerShape(6.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Icon(Icons.Rounded.Bolt, null, tint = Color(0xFF6EE7B7), modifier = Modifier.size(10.dp))
-                        Text(
-                            text = "PART-CACHED",
-                            color = Color(0xFF6EE7B7),
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Black,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                } else if (isFastShowcase) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0x2210B981))
-                            .padding(horizontal = 5.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Icon(Icons.Rounded.Bolt, null, tint = Color(0xFF34D399), modifier = Modifier.size(10.dp))
-                        Text(
-                            text = "FAST",
-                            color = Color(0xFF34D399),
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Black,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-
-                // Audio Language Chip
-                if (source.audioLanguage.isNotBlank() && source.audioLanguage != "Original") {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFF162133))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(Icons.Rounded.Language, null, tint = Color(0xFF7DD3FC), modifier = Modifier.size(10.dp))
-                        Text(
-                            text = source.audioLanguage,
-                            color = Color(0xFFBAE6FD),
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-
-                // File Size Chip
-                if (!source.sizeLabel.isNullOrBlank()) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFF191F2C))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .background(if (isSelected) Color(0xFF7C3AED) else Color(0xFF2E2D40))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = source.sizeLabel,
-                            color = Color(0xFF94A3B8),
+                            text = qualityShortBadge,
+                            color = Color.White,
                             fontSize = 9.5.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             softWrap = false
                         )
                     }
-                }
-            }
-
-            // Line 3: Compact Single-Line Telemetry (Status Dot + Latency · Speed · Conn)
-            val telemetryDotColor = when (source.isReachable) {
-                true -> Color(0xFF34D399)
-                false -> Color(0xFFF87171)
-                null -> if (isFastShowcase) Color(0xFF38BDF8) else Color(0xFF64748B)
-            }
-            val telemetryText = when (source.isReachable) {
-                true -> buildString {
-                    val ms = source.responseMs ?: source.pingMs
-                    if (ms != null) append("${ms}ms")
-                    val kbps = source.speedKbps ?: 0L
-                    if (kbps > 0L) {
-                        if (isNotEmpty()) append(" · ")
-                        append(
-                            if (kbps >= 1024L) "${"%.1f".format(java.util.Locale.US, kbps / 1024f)} MB/s"
-                            else "$kbps KB/s"
+                    if (isPartCached) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF22C55E))
                         )
                     }
-                    val connLabel = source.connectMs?.let { "${it}ms conn" } ?: "Ready"
-                    if (isNotEmpty()) append(" · ")
-                    append(connLabel)
                 }
-                false -> "Offline · Unreachable"
-                null -> if (isPartCached) "Cached · Instant start" else if (isFastShowcase) "Priority CDN · Ready" else "Direct link · Tap to play"
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(telemetryDotColor)
-                )
+
                 Text(
-                    text = telemetryText,
-                    color = if (source.isReachable == false) Color(0xFFFCA5A5) else Color(0xFF94A3B8),
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Medium,
+                    text = subtitleLine,
+                    color = Color(0xFF9CA3AF),
+                    fontSize = 12.sp,
                     maxLines = 1,
-                    softWrap = false,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-        }
 
-        // Right: Compact Download + High-Contrast Emerald Play CTA (no white-on-white)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
+            Spacer(Modifier.width(10.dp))
+
+            // Vertical Divider matching mockup
             Box(
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF171F2E))
-                    .border(1.dp, Color(0x22FFFFFF), CircleShape)
-                    .clickable(onClick = onDownload),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.CloudDownload,
-                    contentDescription = "Download for offline viewing",
-                    tint = if (formatTag == "HLS") Color(0xFF94A3B8) else Color(0xFF34D399),
-                    modifier = Modifier.size(17.dp)
-                )
-            }
+                    .width(1.dp)
+                    .height(26.dp)
+                    .background(Color(0xFF2D2C3F))
+            )
 
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF10B981)),
-                contentAlignment = Alignment.Center
+            Spacer(Modifier.width(10.dp))
+
+            // Right Signal Bars + Latency + Radio Circle
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = "Play Stream",
-                    tint = Color(0xFF03150E),
-                    modifier = Modifier.size(21.dp)
+                SignalStrengthBars(
+                    latencyMs = measuredMs,
+                    isReachable = source.isReachable,
+                    isFastPriority = isShowcase || isPartCached
                 )
+
+                Text(
+                    text = latencyLabel,
+                    color = latencyColor,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.width(44.dp)
+                )
+
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(if (isSelected) Color(0xFF3E1E78) else Color.Transparent)
+                        .border(
+                            width = if (isSelected) 2.dp else 1.5.dp,
+                            color = if (isSelected) Color(0xFF8B5CF6) else Color(0xFF64748B),
+                            shape = CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isSelected) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                        )
+                    }
+                }
             }
         }
     }

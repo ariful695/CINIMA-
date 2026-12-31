@@ -907,6 +907,21 @@ private fun AvoPlayNativeApp(
     ) {
         musicController.pauseForVideoPlayback()
         cacheSelectedAutoplaySelection(target, preferredQuality, selected, allSources, subtitles)
+        val rawSelectedUrl = selected.url.trim()
+        val fastResolvedUrl = if (!selected.isP2P && rawSelectedUrl.startsWith("http", true)) {
+            StreamAcceleratorEngine.getCachedRedirectUrl(rawSelectedUrl) ?: rawSelectedUrl
+        } else {
+            rawSelectedUrl
+        }
+        if (!selected.isP2P && rawSelectedUrl.startsWith("http", true) && !rawSelectedUrl.startsWith("stremio-lazy://", true)) {
+            StreamAcceleratorEngine.prewarmSelectedClickAsync(
+                context = context,
+                rawUrl = fastResolvedUrl,
+                headers = selected.headers,
+                isHeavyHint = StreamAcceleratorEngine.isHeavyLink(selected),
+                resumeMs = target.effectiveInitialTimeMs
+            )
+        }
         val fallbackSources = allSources
             .filter {
                 it.url.isNotBlank() &&
@@ -955,7 +970,7 @@ private fun AvoPlayNativeApp(
         )
         val intent = Intent(context, NativePlayerActivity::class.java).apply {
             putExtra(PlayerLaunchPayloadCache.EXTRA_PAYLOAD_ID, payloadId)
-            putExtra("EXTRA_URL", selected.url)
+            putExtra("EXTRA_URL", fastResolvedUrl)
             putExtra("EXTRA_FORMAT", selected.format)
             putExtra("EXTRA_PROVIDER_NAME", formatLabelWithLang(selected))
             putExtra("EXTRA_PRIMARY_SERVER_LANGUAGE", selected.audioLanguage)

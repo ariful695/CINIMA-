@@ -54,7 +54,7 @@ object StreamAcceleratorEngine {
     private const val PREWARM_DEDUP_MS = 45_000L
     private const val HEAD_PREWARM_BYTES = 512 * 1024 // 512KB fast container header warm
     private const val TAIL_PREWARM_BYTES = 512 * 1024 // 512KB moov-atom tail warm for non-faststart MP4
-    private const val MEMORY_HEAD_CACHE_BYTES = 12 * 1024 * 1024 // 12MB bounded RAM cache
+    private const val MEMORY_HEAD_CACHE_BYTES = 24 * 1024 * 1024 // 24MB bounded RAM cache
 
     @Volatile
     private var appContext: Context? = null
@@ -73,7 +73,7 @@ object StreamAcceleratorEngine {
         override fun sizeOf(key: String, value: ByteArray): Int = value.size.coerceAtLeast(1)
     }
 
-    private val workerPool = Executors.newFixedThreadPool(5) { r ->
+    private val workerPool = Executors.newFixedThreadPool(8) { r ->
         Thread(r, "StreamAccel").apply {
             isDaemon = true
             priority = (Thread.NORM_PRIORITY - 1).coerceAtLeast(Thread.MIN_PRIORITY)
@@ -458,28 +458,120 @@ object StreamAcceleratorEngine {
         }
     }
 
-    private fun resolveRedirectQuick(url: String, safeHeaders: Map<String, String>): String? {
+    /**
+     * Click-priority pre-warmer: immediately resolves full redirect chain (bypassing background dedup/throttling),
+     * caches final CDN destination for NativePlayerActivity, and triggers multi-part instant RAM/disk prebuffer.
+     */
+    fun prewarmSelectedClickAsync(
+        context: Context,
+        rawUrl: String,
+        headers: Map<String, String> = emptyMap(),
+        isHeavyHint: Boolean = false,
+        resumeMs: Long = 0L,
+        durationMs: Long = 0L,
+        onComplete: ((Boolean) -> Unit)? = null
+    ) {
+        if (appContext == null) appContext = context.applicationContext
+        val clean = rawUrl.trim()
+        if (!clean.startsWith("http", ignoreCase = true) ||
+            clean.contains("127.0.0.1:", true) ||
+            clean.contains("remux=1", true)
+        ) {
+            onComplete?.invoke(false)
+            return
+        }
+        val appCtx = context.applicationContext
+        val (parsedUrl, mergedHeaders) = PlayerPlaybackNetworking.parseUrlAndInlineHeaders(clean, headers)
+        val safeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(mergedHeaders)
+        recentPrewarms[clean] = System.currentTimeMillis()
+
+        // If redirect was already resolved, skip network hop and start byte prebuffering immediately
+        val cachedRedirect = getCachedRedirectUrl(parsedUrl)
+        if (!cachedRedirect.isNullOrBlank()) {
+            StreamingPlaybackCacheManager.prebufferFastDirectMultiPartAsync(
+                context = appCtx,
+                rawUrl = cachedRedirect,
+                headers = safeHeaders,
+                isHeavyHint = isHeavyHint,
+                resumeMs = resumeMs,
+                durationMs = durationMs,
+                allowDuringPlayback = true,
+                bypassCooldown = true,
+                onComplete = onComplete
+            )
+            return
+        }
+
+        workerPool.execute {
+            val resolvedUrl = resolveRedirectQuick(parsedUrl, safeHeaders) ?: parsedUrl
+            StreamingPlaybackCacheManager.prebufferFastDirectMultiPartAsync(
+                context = appCtx,
+                rawUrl = resolvedUrl,
+                headers = safeHeaders,
+                isHeavyHint = isHeavyHint,
+                resumeMs = resumeMs,
+                durationMs = durationMs,
+                allowDuringPlayback = true,
+                bypassCooldown = true,
+                onComplete = onComplete
+            )
+        }
+    }
+
+    fun resolveRedirectQuick(url: String, safeHeaders: Map<String, String> = emptyMap()): String? {
         getCachedRedirectUrl(url)?.let { return it }
-        return try {
-            val req = Request.Builder()
-                .url(url)
-                .head()
-                .header("X-Avo-Probe", "1")
-                .apply { safeHeaders.forEach { (k, v) -> header(k, v) } }
-                .build()
-            noFollowClient.newCall(req).execute().use { res ->
-                if (res.code in listOf(301, 302, 303, 307, 308)) {
-                    val loc = res.header("Location")?.trim().orEmpty()
-                    if (loc.startsWith("http", ignoreCase = true)) {
-                        redirectCache[url] = RedirectCacheEntry(loc, System.currentTimeMillis())
-                        return loc
+        var currentUrl = url
+        val visited = HashSet<String>(4).apply { add(currentUrl) }
+        try {
+            repeat(3) {
+                val req = Request.Builder()
+                    .url(currentUrl)
+                    .head()
+                    .header("X-Avo-Probe", "1")
+                    .apply { safeHeaders.forEach { (k, v) -> header(k, v) } }
+                    .build()
+                var nextLoc: String? = null
+                noFollowClient.newCall(req).execute().use { res ->
+                    if (res.code in listOf(301, 302, 303, 307, 308)) {
+                        val loc = res.header("Location")?.trim().orEmpty()
+                        if (loc.isNotBlank()) {
+                            nextLoc = runCatching {
+                                java.net.URL(java.net.URL(currentUrl), loc).toString()
+                            }.getOrNull()
+                        }
+                    } else if (res.code in listOf(405, 501)) {
+                        // Some CDNs block HEAD redirects — probe 1 byte via GET
+                        val getReq = Request.Builder()
+                            .url(currentUrl)
+                            .get()
+                            .header("Range", "bytes=0-0")
+                            .header("X-Avo-Probe", "1")
+                            .apply { safeHeaders.forEach { (k, v) -> header(k, v) } }
+                            .build()
+                        noFollowClient.newCall(getReq).execute().use { getRes ->
+                            if (getRes.code in listOf(301, 302, 303, 307, 308)) {
+                                val loc = getRes.header("Location")?.trim().orEmpty()
+                                if (loc.isNotBlank()) {
+                                    nextLoc = runCatching {
+                                        java.net.URL(java.net.URL(currentUrl), loc).toString()
+                                    }.getOrNull()
+                                }
+                            }
+                        }
                     }
                 }
-                null
+                val resolved = nextLoc?.takeIf { it.startsWith("http", ignoreCase = true) && visited.add(it) }
+                    ?: return@repeat
+                currentUrl = resolved
+            }
+            if (currentUrl != url) {
+                val now = System.currentTimeMillis()
+                redirectCache[url.trim()] = RedirectCacheEntry(currentUrl, now)
+                return currentUrl
             }
         } catch (_: Throwable) {
-            null
         }
+        return if (currentUrl != url) currentUrl else null
     }
 
     private fun prefetchHeadBytes(url: String, safeHeaders: Map<String, String>, maxBytes: Int) {
