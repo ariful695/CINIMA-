@@ -193,11 +193,9 @@ fun SearchScreen(
             onAddRecentSearch(clean)
             isLoading = false
         } else if (typeFilter != "all" || selectedGenreId != null) {
+            val activeGenreId = selectedGenreId
             val effectiveType = if (typeFilter == "tv") "tv" else "movie"
-            val effectiveGenre = when {
-                typeFilter == "anime" -> 16
-                else -> selectedGenreId
-            }
+            val effectiveGenre = activeGenreId
             val dKey = "${typeFilter}_${effectiveType}_${effectiveGenre ?: "all"}"
             val cached = discoverMemoryCache[dKey]?.takeIf { now - it.second < cacheTtlMs }?.first
             if (cached != null) {
@@ -209,13 +207,12 @@ fun SearchScreen(
             isLoading = true
             val found = when (typeFilter) {
                 "anime" -> {
-                    val animeList = repository.getTrendingAnime()
-                    if (selectedGenreId != null) animeList.filter { it.genreIds.contains(selectedGenreId) }
-                    else animeList
+                    if (activeGenreId != null) repository.getAnimeByGenre(activeGenreId)
+                    else repository.getTrendingAnimeToday()
                 }
                 "hindi" -> {
                     val base = repository.searchMulti("hindi")
-                    base.ifEmpty { repository.discoverByFilters("movie", selectedGenreId, null) }
+                    base.ifEmpty { repository.discoverByFilters("movie", activeGenreId, null) }
                 }
                 else -> repository.discoverByFilters(
                     typeFilter = effectiveType,
