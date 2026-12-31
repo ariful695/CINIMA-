@@ -3328,6 +3328,17 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
     }
 
+    private fun formatScraperBytesLabel(bytes: Long): String? {
+        if (bytes <= 0L) return null
+        val gb = bytes / (1024.0 * 1024.0 * 1024.0)
+        return if (gb >= 1.0) {
+            String.format(Locale.US, "%.2f GB", gb)
+        } else {
+            val mb = (bytes / (1024.0 * 1024.0)).coerceAtLeast(1.0)
+            String.format(Locale.US, "%.0f MB", mb)
+        }
+    }
+
     private suspend fun resolveHubCloudDirectUrl(hubCloudUrl: String): String? {
         val clean = hubCloudUrl.trim()
         if (!clean.contains("hubcloud.", ignoreCase = true)) return null
