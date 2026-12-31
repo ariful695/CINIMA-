@@ -647,28 +647,6 @@ object DefaultProviders {
             category = "Hindi & Regional"
         ),
         ProviderConfig(
-            id = "stremio-desiflix-v2",
-            name = "DesiFlix Worker (Hindi Movies, Web Series & Soaps)",
-            author = "DesiFlix",
-            description = "High-speed Hindi movies, OTT web series & daily soaps up to 1080p direct HTTP.",
-            manifestUrl = "https://desiflix.stremioaddon.workers.dev/manifest.json",
-            kind = ProviderKind.STREMIO,
-            tags = listOf("Hindi", "Direct HD", "Series"),
-            pluginCount = 1,
-            category = "Hindi & Regional"
-        ),
-        ProviderConfig(
-            id = "stremio-desiflix",
-            name = "DesiFlix (Hindi Direct MP4 Mirror)",
-            author = "DesiTVHub",
-            description = "Direct high-speed Hindi & Bollywood MP4 streams up to 4K.",
-            manifestUrl = "https://manifest.desitvhub.eu.org/manifest.json",
-            kind = ProviderKind.STREMIO,
-            tags = listOf("Direct MP4", "Hindi"),
-            pluginCount = 1,
-            category = "Hindi & Regional"
-        ),
-        ProviderConfig(
             id = "stremio-hdhub",
             name = "HdHub (Hindi & Dual-Audio 4K/HD)",
             author = "Volecitor",

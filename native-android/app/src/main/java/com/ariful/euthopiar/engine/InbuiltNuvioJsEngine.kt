@@ -214,9 +214,9 @@ class InbuiltNuvioJsEngine(
     // JS_POLYFILL_BOOTSTRAP, compiled plugin AST, and plugin-internal caches (seed/cookie/domain) warm across runs.
     // Scaled down on 32-bit/low-RAM phones to keep native JS heap allocation well under the 32-bit VAS ceiling.
     private val vmThreadSeq = AtomicInteger(1)
-    private val vmPoolSize = if (is32BitProcess) 6 else 10
-    private val warmVmIdleTtlMs = 4L * 60L * 1000L
-    private fun effectiveMaxWarmVmsPerSlot(): Int = if (isLowMemoryDevice) 2 else 3
+    private val vmPoolSize = if (is32BitProcess) 8 else 16
+    private val warmVmIdleTtlMs = 6L * 60L * 1000L
+    private fun effectiveMaxWarmVmsPerSlot(): Int = if (isLowMemoryDevice) 3 else 5
     private val slotPermits = Semaphore(vmPoolSize)
     private val vmSlots = Array(vmPoolSize) { idx -> VmSlot(idx) }
 
@@ -353,24 +353,55 @@ class InbuiltNuvioJsEngine(
         return nextFails
     }
 
-    // Dedicated per-lane concurrency gates sized to run all priority direct & deep scrapers smoothly without starving
-    private val scriptFetchGate = Semaphore(20)
-    private val instantRunGate = Semaphore(12)
-    private val fastRunGate = Semaphore(10)
-    private val deepRunGate = Semaphore(6)
-    private val globalManifestGate = Semaphore(14)
+    // Dedicated per-lane concurrency gates sized for maximum throughput without VM starvation
+    private val scriptFetchGate = Semaphore(28)
+    private val instantRunGate = Semaphore(18)
+    private val fastRunGate = Semaphore(14)
+    private val deepRunGate = Semaphore(10)
+    private val globalManifestGate = Semaphore(18)
 
     private val manifestCache = ConcurrentHashMap<String, CachedEntry<ManifestPayload>>()
     private val manifestInFlight = ConcurrentHashMap<String, CompletableDeferred<ManifestPayload?>>()
     private val scriptCache = ConcurrentHashMap<String, CachedEntry<String>>()
     private val rawResultCache = ConcurrentHashMap<String, CachedEntry<String>>()
     private val cooldownCache = ConcurrentHashMap<String, Long>()
+    private val deadScriptUntilMs = ConcurrentHashMap<String, Long>()
+    private val deadFetchHostUntilMs = ConcurrentHashMap<String, Long>()
+    private val deadFetchUrlUntilMs = ConcurrentHashMap<String, Long>()
     private val bgRefreshingKeys = ConcurrentHashMap.newKeySet<String>()
 
-    private val manifestTtlMs = 20L * 60L * 1000L
+    private val permanentDeadHosts = setOf(
+        "euthopiar-vault.sehgalvansh716.workers.dev",
+        "moviebox.s4nch1tt.workers.dev",
+        "badboysxs-morpheus.hf.space",
+        "manifest.desitvhub.eu.org",
+        "desiflix.stremioaddon.workers.dev",
+        "fyvio.songoku.qzz.io",
+        "anizone.to",
+        "anikoto.net",
+        "backend.vidnest.fun",
+        "first.vidnest.fun",
+        "www3.anikai.cc",
+        "watchanimeworld.net",
+        "api3.aoneroom.com",
+        "api4.aoneroom.com",
+        "api5.aoneroom.com",
+        "h5-api.aoneroom.com",
+        "api.hlowb.com",
+        "hdmovie2.com.se",
+        "hdm2.ink",
+        "new1.movies4u.finance",
+        "net52.cc",
+        "4khdhub.click",
+        "uhdmovies.pink",
+        "dvdplay.cv",
+        "1moviesz.to"
+    )
+
+    private val manifestTtlMs = 30L * 60L * 1000L
     private val manifestDiskMaxAgeMs = 7L * 24L * 60L * 60L * 1000L
-    private val scriptTtlMs = 60L * 60L * 1000L
-    private val scriptDiskRefreshMs = 45L * 60L * 1000L
+    private val scriptTtlMs = 90L * 60L * 1000L
+    private val scriptDiskRefreshMs = 60L * 60L * 1000L
     private val scriptDiskMaxAgeMs = 14L * 24L * 60L * 60L * 1000L
     private val autoUpdateThrottleMs = 10L * 60L * 1000L
     private val autoUpdateIntervalMs = 30L * 60L * 1000L
@@ -612,11 +643,12 @@ class InbuiltNuvioJsEngine(
                 .filter { s ->
                     if (!s.enabled) return@filter false
                     val sid = s.id.lowercase(Locale.US)
-                    !blockedLiveRegex.containsMatchIn("${s.id} ${s.name} ${s.description}") &&
+                    sid != "desiflix" &&
+                        !blockedLiveRegex.containsMatchIn("${s.id} ${s.name} ${s.description}") &&
                         (sid in instantScraperIds || animeScraperKeywords.containsMatchIn("${s.id} ${s.name}"))
                 }
                 .distinctBy { scraperScriptUrl(it) }
-                .take(24)
+                .take(44)
 
             priorityScripts.map { scraper ->
                 async {
@@ -795,12 +827,38 @@ class InbuiltNuvioJsEngine(
             return@coroutineScope StreamResolutionResult(emptyList(), emptyList())
         }
 
-        val candidates = mutableListOf<ScraperMeta>()
+        fun normalizeScraperFamily(rawId: String): String =
+            rawId.lowercase(Locale.US)
+                .removePrefix("cb-")
+                .removePrefix("nuvio-")
+                .replace("-tv", "")
+                .replace("net77", "netmirror")
+                .replace("plaviohd", "palvio")
+                .replace("plavio", "palvio")
+                .replace("palviohd", "palvio")
+
+        fun repoSourcePriority(s: ScraperMeta): Int {
+            val base = s.baseUrl.lowercase(Locale.US)
+            return when {
+                base.contains("thearcreactorguy/plugins") -> 0
+                base.contains("sa7ani/cb-providers") -> 1
+                isAnime && base.contains("d3adlyrocket/anime-nuvio") -> 1
+                base.contains("d3adlyrocket/hindi-nuvio") -> 2
+                base.contains("tapframe/nuvio-providers") -> 3
+                base.contains("nuvioplugin/all-in-one-nuvio") -> 4
+                base.contains("yoruix/nuvio-providers") -> 5
+                base.contains("phisher98/nuvio-providers") -> 6
+                else -> 7
+            }
+        }
+
+        val collectedMeta = mutableListOf<ScraperMeta>()
         val seenIds = hashSetOf<String>()
         for (m in manifests) {
             for (s in m.scrapers) {
                 if (!s.enabled) continue
                 val sid = s.id.lowercase(Locale.US)
+                if (sid == "desiflix" || sid == "cb-desiflix") continue
                 if (disabledIds.contains(s.id) || disabledIds.contains(sid)) continue
                 if (blockedLiveRegex.containsMatchIn("${s.id} ${s.name} ${s.description}")) continue
                 if (s.supportedTypes.isNotEmpty() && s.supportedTypes.none { t ->
@@ -810,20 +868,23 @@ class InbuiltNuvioJsEngine(
                     }
                 ) continue
 
+                val scriptUrlLower = scraperScriptUrl(s).lowercase(Locale.US)
+                if ((deadScriptUntilMs[scriptUrlLower] ?: 0L) > System.currentTimeMillis()) continue
+
                 val scriptKey = "${s.baseUrl}/${s.filename}".lowercase(Locale.US)
                 val isInstantDirect = sid in instantScraperIds ||
                     instantScraperPattern.containsMatchIn("${s.id} ${s.name} ${s.filename}")
                 if (lane == "instant" && !isInstantDirect) continue
                 if (lane == "fast" && !isInstantDirect && sid !in fastScraperIds) continue
                 if (lane == "deep" && (isInstantDirect || sid in fastScraperIds)) continue
-                if (claimedScriptKeys != null && !claimedScriptKeys.add(scriptKey)) continue
+                if (claimedScriptKeys != null && claimedScriptKeys.contains(scriptKey)) continue
                 if (seenIds.add(scriptKey)) {
-                    candidates.add(s)
+                    collectedMeta.add(s)
                 }
             }
         }
 
-        val ordered = candidates.sortedWith(
+        val preRanked = collectedMeta.sortedWith(
             compareBy<ScraperMeta>(
                 { s ->
                     val isVipFast = instantScraperPattern.containsMatchIn("${s.id} ${s.name} ${s.filename}")
@@ -835,6 +896,7 @@ class InbuiltNuvioJsEngine(
                         else -> if (isAnime) 2 else 1
                     }
                 },
+                { s -> repoSourcePriority(s) },
                 { s ->
                     val cooldownUntil = cooldownCache["${s.baseUrl}::${s.id}"] ?: 0L
                     if (cooldownUntil > System.currentTimeMillis()) return@compareBy 3
@@ -852,12 +914,32 @@ class InbuiltNuvioJsEngine(
             )
         )
 
+        // Allow up to 4 forks per scraper family (5 for anime) because different repos target different live mirror domains,
+        // and don't let failing/cooled-down forks consume family quota needed by working repos (e.g. tapframe/4khdhub).
+        val familyCounts = HashMap<String, Int>(64)
+        val ordered = mutableListOf<ScraperMeta>()
+        val nowMs = System.currentTimeMillis()
+        for (s in preRanked) {
+            val fam = normalizeScraperFamily(s.id)
+            val prevCount = familyCounts[fam] ?: 0
+            val cap = if (isAnime && animeScraperKeywords.containsMatchIn("${s.id} ${s.name}")) 5 else 4
+            if (prevCount >= cap) continue
+            val scriptKey = "${s.baseUrl}/${s.filename}".lowercase(Locale.US)
+            if (claimedScriptKeys != null && !claimedScriptKeys.add(scriptKey)) continue
+            val isDegraded = (cooldownCache["${s.baseUrl}::${s.id}"] ?: 0L) > nowMs ||
+                (scraperStats[scraperScriptUrl(s).lowercase(Locale.US)]?.consecutiveFailures ?: 0) >= 3
+            if (!isDegraded) {
+                familyCounts[fam] = prevCount + 1
+            }
+            ordered.add(s)
+        }
+
         val maxBatch = when {
-            isAnime && lane == "instant" -> 56
+            isAnime && lane == "instant" -> 64
             isAnime && lane == "fast" -> 64
             isAnime -> 64
-            lane == "instant" -> 54
-            lane == "fast" -> 62
+            lane == "instant" -> 60
+            lane == "fast" -> 64
             else -> 64
         }
         val toRun = ordered.take(maxBatch)
@@ -866,14 +948,14 @@ class InbuiltNuvioJsEngine(
         }
 
         val execTimeoutMs = when (lane) {
-            "instant" -> 8_500L
-            "fast" -> 10_500L
-            else -> 13_500L
+            "instant" -> 12_500L
+            "fast" -> 12_500L
+            else -> 14_500L
         }
         val graceMs = when (lane) {
-            "instant" -> 4_500L
-            "fast" -> 4_200L
-            else -> 5_000L
+            "instant" -> 5_500L
+            "fast" -> 5_200L
+            else -> 6_000L
         }
         val laneGate = when (lane) {
             "instant" -> instantRunGate
@@ -1015,7 +1097,7 @@ class InbuiltNuvioJsEngine(
         val cacheKey = "$scriptUrl::$tmdbId::$mediaType::$season::$episode"
         rawResultCache[cacheKey]?.let { cached ->
             if (now - cached.fetchedAtMs < resultTtlMs) {
-                return parseRawStreamsJson(cached.value, scraper, mediaType, title)
+                return parseRawStreamsJson(cached.value, scraper, mediaType, title, altTitles)
             }
         }
 
@@ -1070,7 +1152,7 @@ class InbuiltNuvioJsEngine(
             return StreamResolutionResult(emptyList(), emptyList())
         }
 
-        val parsed = parseRawStreamsJson(rawJson, scraper, mediaType, title)
+        val parsed = parseRawStreamsJson(rawJson, scraper, mediaType, title, altTitles)
         if (parsed.sources.isNotEmpty()) {
             val elapsedMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(1L)
             recordScraperSuccess(statKey, elapsedMs)
@@ -1621,6 +1703,21 @@ class InbuiltNuvioJsEngine(
                     put("url", url); put("headers", JSONObject()); put("body", "")
                 }.toString()
             }
+            val nowMs = System.currentTimeMillis()
+            val reqHost = runCatching { android.net.Uri.parse(url).host?.lowercase(Locale.US).orEmpty() }.getOrDefault("")
+            if (reqHost in permanentDeadHosts || (deadFetchHostUntilMs[reqHost] ?: 0L) > nowMs) {
+                return@withContext JSONObject().apply {
+                    put("ok", false); put("status", 404); put("statusText", "Cached dead host")
+                    put("url", url); put("headers", JSONObject()); put("body", "")
+                }.toString()
+            }
+            val cleanFetchKey = url.trim().lowercase(Locale.US)
+            if ((deadFetchUrlUntilMs[cleanFetchKey] ?: 0L) > nowMs) {
+                return@withContext JSONObject().apply {
+                    put("ok", false); put("status", 404); put("statusText", "Cached 404")
+                    put("url", url); put("headers", JSONObject()); put("body", "")
+                }.toString()
+            }
             val opts = runCatching { JSONObject(optsJson) }.getOrNull()
             val method = opts?.optString("method", "GET")?.uppercase(Locale.US)?.ifBlank { "GET" } ?: "GET"
             val reqBuilder = Request.Builder().url(url)
@@ -1673,6 +1770,11 @@ class InbuiltNuvioJsEngine(
                             }
                             respHeaders.put(lower, value)
                         }
+                        if (resp.code in setOf(502, 503, 521, 522, 523, 525, 526, 530) && reqHost.isNotBlank()) {
+                            deadFetchHostUntilMs[reqHost] = System.currentTimeMillis() + 3L * 60L * 1000L
+                        } else if (resp.code == 404 && !hasRangeProbe && method == "GET") {
+                            deadFetchUrlUntilMs[cleanFetchKey] = System.currentTimeMillis() + 5L * 60L * 1000L
+                        }
                         val contentType = resp.header("Content-Type").orEmpty().lowercase(Locale.US)
                         val isBinaryMedia = contentType.startsWith("video/") ||
                             contentType.startsWith("audio/") ||
@@ -1712,12 +1814,15 @@ class InbuiltNuvioJsEngine(
                     }
                 } catch (e: Exception) {
                     lastErr = e
-                    val isRetryableTimeout = e is java.net.SocketTimeoutException ||
-                        e is java.io.InterruptedIOException ||
+                    if ((e is java.net.UnknownHostException || e is java.net.SocketTimeoutException) && reqHost.isNotBlank()) {
+                        deadFetchHostUntilMs[reqHost] = System.currentTimeMillis() + if (e is java.net.UnknownHostException) 3L * 60L * 1000L else 90L * 1000L
+                        break
+                    }
+                    val isRetryableTimeout = e is java.io.InterruptedIOException ||
                         e is java.net.SocketException ||
                         e is java.net.ConnectException
                     if (attempt < maxAttempts && isRetryableTimeout && state?.isDisposed?.get() != true) {
-                        kotlinx.coroutines.delay(120L)
+                        kotlinx.coroutines.delay(100L)
                         continue
                     }
                 } finally {
@@ -1734,11 +1839,62 @@ class InbuiltNuvioJsEngine(
             }.toString()
         }
 
+    private fun isStreamTitleCompatible(
+        candidateLabel: String,
+        targetTitle: String,
+        altTitles: List<String>
+    ): Boolean {
+        val raw = candidateLabel.substringBefore("\n").trim()
+        if (raw.isBlank()) return true
+        val stopWords = setOf(
+            "the", "and", "for", "with", "from", "of", "in", "on", "to", "a", "an",
+            "auto", "server", "mirror", "link", "stream", "direct", "fast", "cdn", "backup", "fallback",
+            "premium", "quality", "hd", "fhd", "uhd", "sd", "4k", "2160p", "1080p", "720p", "480p", "360p",
+            "sub", "dub", "subbed", "dubbed", "esub", "hindi", "hin", "english", "eng", "japanese", "jpn",
+            "tamil", "telugu", "malayalam", "kannada", "bengali", "bangla", "korean", "german", "ger",
+            "dual", "multi", "audio", "web", "dl", "webdl", "webrip", "bluray", "hdrip", "hevc", "x264", "x265",
+            "10bit", "mp4", "mkv", "hls", "m3u8", "movie", "film", "series", "season", "episode", "ep",
+            "streamflix", "vidlink", "vidnest", "vixsrc", "vidrock", "vidfast", "videasy", "bingr", "movy",
+            "racz", "netout", "arrowtv", "freekz", "fmovies", "netmirror", "movieblast", "4khdhub", "hdhub4u",
+            "moviesdrive", "vegamovies", "movies4u", "uhdmovies", "anikage", "animesalt", "anikoto", "anikototv",
+            "reanime", "animesky", "allwish", "dahmermovies", "toonstream", "castle", "plavio", "palvio",
+            "koto", "hdhub", "hdhub4u", "tv", "pro", "vip", "main", "primary"
+        )
+        // Only inspect text before release markers / bracketed server tags
+        val stripped = raw
+            .replace(Regex("\\[[^\\]]*]"), " ")
+            .replace(Regex("\\(\\s*(?:19\\d{2}|20\\d{2}|fallback|premium|sub|dub)\\s*\\)", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("\\bS0*\\d{1,2}\\s*E0*\\d{1,4}\\b", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("\\b(?:19\\d{2}|20\\d{2}|\\d{3,4}p|web-?dl|webrip|bluray|hevc|x264|x265)\\b", RegexOption.IGNORE_CASE), " ")
+            .lowercase(Locale.US)
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .trim()
+        val candTokens = stripped.split(Regex("\\s+")).filter { it.length >= 2 && it !in stopWords }
+        if (candTokens.isEmpty()) return true
+
+        val refs = (listOf(targetTitle) + altTitles).map { t ->
+            t.lowercase(Locale.US)
+                .replace(Regex("[^a-z0-9\\s]"), " ")
+                .trim()
+                .split(Regex("\\s+"))
+                .filter { it.length >= 2 && it !in stopWords }
+        }.filter { it.isNotEmpty() }
+        if (refs.isEmpty()) return true
+
+        val candJoined = candTokens.joinToString("")
+        return refs.any { refTokens ->
+            val refJoined = refTokens.joinToString("")
+            candTokens.any { it in refTokens } ||
+                (refJoined.length >= 4 && (candJoined.contains(refJoined) || refJoined.contains(candJoined)))
+        }
+    }
+
     private fun parseRawStreamsJson(
         rawJson: String,
         scraper: ScraperMeta,
         mediaType: String,
-        fallbackTitle: String
+        fallbackTitle: String,
+        altTitles: List<String> = emptyList()
     ): StreamResolutionResult {
         val arr = runCatching { JSONArray(rawJson) }.getOrNull()
             ?: return StreamResolutionResult(emptyList(), emptyList())
@@ -1785,6 +1941,7 @@ class InbuiltNuvioJsEngine(
             if (Regex("\\b(mixdrop\\.|streamtape\\.|doodstream\\.|dood\\.|filemoon\\.|voe\\.sx|upstream\\.to|dropload\\.|vidhide\\.|lulustream\\.|streamwish\\.)", RegexOption.IGNORE_CASE).containsMatchIn(streamUrl) &&
                 !Regex("\\.(mp4|mkv|webm|m3u8)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(streamUrl)
             ) continue
+            if (!isStreamTitleCompatible(hintFile.ifBlank { titleStr }, fallbackTitle, altTitles)) continue
 
             val isHls = rawTypeFmt.equals("hls", true) || rawTypeFmt.equals("m3u8", true) ||
                 streamUrl.contains(".m3u8", true) ||
@@ -1921,6 +2078,10 @@ class InbuiltNuvioJsEngine(
         expectedVersion: String = ""
     ): String? {
         val now = System.currentTimeMillis()
+        val deadKey = scriptUrl.lowercase(Locale.US)
+        if (!forceRefresh && (deadScriptUntilMs[deadKey] ?: 0L) > now) {
+            return null
+        }
         val diskMeta = readDiskMeta("scripts", scriptUrl)
         val versionMismatch = expectedVersion.isNotBlank() &&
             diskMeta != null &&
@@ -1965,11 +2126,17 @@ class InbuiltNuvioJsEngine(
             url = scriptUrl,
             timeoutSec = 9,
             etag = if (useConditional) diskMeta?.etag.orEmpty() else "",
-            lastModified = if (useConditional) diskMeta?.lastModified.orEmpty() else ""
+            lastModified = if (useConditional) diskMeta?.lastModified.orEmpty() else "",
+            onHttpError = { code ->
+                if (code == 404 || code == 410) {
+                    deadScriptUntilMs[deadKey] = System.currentTimeMillis() + 6L * 60L * 60L * 1000L
+                }
+            }
         )
         val ts = System.currentTimeMillis()
         return when (cond) {
             is ConditionalResponse.NotModified -> {
+                deadScriptUntilMs.remove(deadKey)
                 val existing = cachedDiskBody ?: readDiskCache("scripts", scriptUrl, scriptDiskMaxAgeMs)?.first
                 if (existing != null) {
                     scriptCache[scriptUrl] = CachedEntry(ts, existing)
@@ -1985,6 +2152,7 @@ class InbuiltNuvioJsEngine(
                 existing
             }
             is ConditionalResponse.Updated -> {
+                deadScriptUntilMs.remove(deadKey)
                 val trimmed = cond.body.trimStart()
                 if (trimmed.length < 30 || trimmed.startsWith("<") || trimmed.startsWith("{")) return cachedDiskBody
                 scriptCache[scriptUrl] = CachedEntry(ts, cond.body)
@@ -2009,7 +2177,8 @@ class InbuiltNuvioJsEngine(
         url: String,
         timeoutSec: Long,
         etag: String = "",
-        lastModified: String = ""
+        lastModified: String = "",
+        onHttpError: ((Int) -> Unit)? = null
     ): ConditionalResponse {
         val c = textClientsByTimeout.getOrPut(timeoutSec) {
             httpClient.newBuilder()
@@ -2038,6 +2207,7 @@ class InbuiltNuvioJsEngine(
                             lastModified = resp.header("Last-Modified").orEmpty()
                         )
                     }
+                    onHttpError?.invoke(resp.code)
                     if (resp.code in 500..599 && attempt == 1) {
                         Thread.sleep(100L)
                         return@use
@@ -2076,7 +2246,9 @@ class InbuiltNuvioJsEngine(
         val hasJa = Regex("\\b(japanese|jpn|sub|eng\\s*sub)\\b", RegexOption.IGNORE_CASE).containsMatchIn(low)
         val hasDual = Regex("\\b(dual[\\s._-]?audio|multi[\\s._-]?audio|dual|multi)\\b", RegexOption.IGNORE_CASE).containsMatchIn(low)
         return when {
-            hasDual && hasHi -> "Hindi / Dual Audio"
+            hasDual && hasHi && hasEn -> "Hindi / English"
+            hasDual && hasHi -> "Dual Audio (Hindi)"
+            hasDual && hasEn -> "Dual Audio (English)"
             hasDual -> "Dual Audio"
             hasHi && hasEn -> "Hindi / English"
             hasHi -> "Hindi"
@@ -2439,6 +2611,19 @@ class InbuiltNuvioJsEngine(
                 }
             }
             globalThis.AbortController = AbortController;
+            var AbortSignal = {
+                timeout: function(ms) {
+                    var c = new AbortController();
+                    setTimeout(function() { try { c.abort(new Error('TimeoutError')); } catch(e) {} }, Number(ms) || 5000);
+                    return c.signal;
+                },
+                abort: function(reason) {
+                    var c = new AbortController();
+                    c.abort(reason);
+                    return c.signal;
+                }
+            };
+            globalThis.AbortSignal = AbortSignal;
 
             async function fetch(url, opts) {
                 var cleanOpts = {};
@@ -2654,6 +2839,10 @@ class InbuiltNuvioJsEngine(
                         parse: function(s) { return __wa(__b64ToU8(String(s || ''))); },
                         stringify: function(wa) { return __u8ToB64(__toWordBytes(wa, 'base64')); }
                     },
+                    Base64url: {
+                        parse: function(s) { return __wa(__b64ToU8(String(s || ''))); },
+                        stringify: function(wa) { return __u8ToB64(__toWordBytes(wa, 'base64')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+                    },
                     Hex: {
                         parse: function(hex) {
                             var h = String(hex || '').replace(/[^0-9a-f]/gi, '');
@@ -2763,15 +2952,111 @@ class InbuiltNuvioJsEngine(
                 unescape: function(s) { return decodeURIComponent(String(s == null ? '' : s).replace(/\+/g, ' ')); }
             };
 
+            function __makeAxios(defaultCfg) {
+                var defs = defaultCfg || {};
+                async function req(cfgOrUrl, maybeCfg) {
+                    var rawCfg = typeof cfgOrUrl === 'string'
+                        ? Object.assign({}, maybeCfg || {}, { url: cfgOrUrl })
+                        : (cfgOrUrl || {});
+                    var cfg = Object.assign({}, defs, rawCfg);
+                    cfg.headers = Object.assign({}, defs.headers || {}, rawCfg.headers || {});
+                    var base = String(cfg.baseURL || '');
+                    var u = String(cfg.url || '');
+                    if (base && u && !/^https?:\/\//i.test(u)) {
+                        u = base.replace(/\/+$/, '') + '/' + u.replace(/^\/+/, '');
+                    } else if (base && !u) {
+                        u = base;
+                    }
+                    if (cfg.params && typeof cfg.params === 'object') {
+                        var qs = new URLSearchParams(cfg.params).toString();
+                        if (qs) u += (u.indexOf('?') >= 0 ? '&' : '?') + qs;
+                    }
+                    var method = String(cfg.method || 'GET').toUpperCase();
+                    var hdrs = Object.assign({}, cfg.headers || {});
+                    var body = cfg.data;
+                    if (body != null && typeof body === 'object' && !(body instanceof URLSearchParams) && typeof body !== 'string') {
+                        if (!hdrs['Content-Type'] && !hdrs['content-type']) hdrs['Content-Type'] = 'application/json';
+                        body = JSON.stringify(body);
+                    }
+                    var sig = cfg.signal;
+                    if (!sig && cfg.timeout > 0) sig = AbortSignal.timeout(cfg.timeout);
+                    var fOpts = { method: method, headers: hdrs };
+                    if (sig) fOpts.signal = sig;
+                    if (method !== 'GET' && method !== 'HEAD' && body !== undefined) fOpts.body = body;
+                    var res = await fetch(u, fOpts);
+                    var text = await res.text();
+                    var data = text;
+                    if (cfg.responseType !== 'text') {
+                        try { data = JSON.parse(text); } catch (e) { data = text; }
+                    }
+                    var outHeaders = {};
+                    if (res.headers && typeof res.headers.forEach === 'function') {
+                        res.headers.forEach(function(v, k) { outHeaders[k] = v; });
+                    }
+                    if (!res.ok) {
+                        var err = new Error('Request failed with status code ' + res.status);
+                        err.response = { status: res.status, statusText: res.statusText, headers: outHeaders, data: data };
+                        throw err;
+                    }
+                    return { status: res.status, statusText: res.statusText, headers: outHeaders, data: data, config: cfg };
+                }
+                req.get = function(u, c) { return req(u, Object.assign({}, c || {}, { method: 'GET' })); };
+                req.delete = function(u, c) { return req(u, Object.assign({}, c || {}, { method: 'DELETE' })); };
+                req.head = function(u, c) { return req(u, Object.assign({}, c || {}, { method: 'HEAD' })); };
+                req.post = function(u, d, c) { return req(u, Object.assign({}, c || {}, { method: 'POST', data: d })); };
+                req.put = function(u, d, c) { return req(u, Object.assign({}, c || {}, { method: 'PUT', data: d })); };
+                req.patch = function(u, d, c) { return req(u, Object.assign({}, c || {}, { method: 'PATCH', data: d })); };
+                req.request = function(c) { return req(c); };
+                req.create = function(defaults) {
+                    var d = defaults || {};
+                    var merged = Object.assign({}, defs, d);
+                    merged.headers = Object.assign({}, defs.headers || {}, d.headers || {});
+                    return __makeAxios(merged);
+                };
+                req.default = req;
+                return req;
+            }
+            var __axios = __makeAxios();
+            var __util = {
+                promisify: function(fn) {
+                    return function() {
+                        var args = Array.prototype.slice.call(arguments);
+                        return new Promise(function(resolve, reject) {
+                            args.push(function(err, res) { if (err) reject(err); else resolve(res); });
+                            try { fn.apply(null, args); } catch (e) { reject(e); }
+                        });
+                    };
+                },
+                format: function() { return Array.prototype.slice.call(arguments).join(' '); },
+                TextEncoder: TextEncoder,
+                TextDecoder: TextDecoder
+            };
+            var __events = {
+                EventEmitter: function() {
+                    this._ev = {};
+                    this.on = function(k, fn) { (this._ev[k] = this._ev[k] || []).push(fn); return this; };
+                    this.once = this.on;
+                    this.off = function() { return this; };
+                    this.emit = function(k) {
+                        var args = Array.prototype.slice.call(arguments, 1);
+                        (this._ev[k] || []).forEach(function(fn) { try { fn.apply(null, args); } catch(e) {} });
+                    };
+                }
+            };
+
             function require(mod) {
                 var m = String(mod || '').toLowerCase().replace(/^node:/, '');
                 if (m === 'cheerio' || m === 'cheerio-without-node-native') return __cheerio;
-                if (m === 'crypto-js') return CryptoJS;
+                if (m === 'crypto-js' || m.endsWith('/crypto-js')) return CryptoJS;
+                if (m === 'axios') return __axios;
                 if (m === 'crypto') return __crypto;
                 if (m === 'buffer') return { Buffer: Buffer };
                 if (m === 'url') return { URL: URL, URLSearchParams: URLSearchParams };
                 if (m === 'querystring' || m === 'qs') return __querystring;
                 if (m === 'node-fetch' || m === 'undici') return { default: fetch, fetch: fetch, Headers: Headers };
+                if (m === 'util') return __util;
+                if (m === 'events') return __events;
+                if (m === 'timers') return { setTimeout: setTimeout, clearTimeout: clearTimeout };
                 return {};
             }
         """.trimIndent()
