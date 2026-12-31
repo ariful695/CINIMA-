@@ -634,6 +634,64 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
         return f.takeIf { it.exists() && it.isFile && it.length() > 512L * 1024L }
     }
 
+    /**
+     * Scans the downloaded video's private vault folder for synced sidecar subtitle files (.vtt/.srt/.ass/.ssa).
+     */
+    fun findLocalSubtitlesForVideo(videoFile: File): List<com.ariful.euthopiar.data.SubtitleTrack> {
+        val dir = videoFile.parentFile ?: return emptyList()
+        if (!dir.exists() || !dir.isDirectory) return emptyList()
+        val allowedExt = setOf("vtt", "srt", "ass", "ssa")
+        val subFiles = dir.listFiles()?.filter { f ->
+            f.isFile && f.length() > 24L && f.extension.lowercase(Locale.ROOT) in allowedExt
+        }.orEmpty().sortedBy { it.name.lowercase(Locale.ROOT) }
+        return subFiles.mapIndexed { idx, file ->
+            val parts = file.nameWithoutExtension.split(".")
+            val langCode = parts.lastOrNull()?.lowercase(Locale.ROOT)
+                ?.takeIf { it.length in 2..3 } ?: "en"
+            val label = when (langCode) {
+                "hi" -> "Hindi (Synced)"
+                "bn" -> "Bengali (Synced)"
+                "ja" -> "Japanese (Synced)"
+                "en" -> "English (Synced)"
+                else -> "${langCode.uppercase(Locale.US)} (Synced)"
+            }
+            com.ariful.euthopiar.data.SubtitleTrack(
+                id = "local-sub-$idx-${file.name}",
+                label = label,
+                language = langCode,
+                url = file.toURI().toString()
+            )
+        }
+    }
+
+    private fun syncSidecarSubtitleAsync(videoFile: File, meta: DownloadMediaMeta) {
+        val subUrl = meta.subtitleUrl?.trim().orEmpty()
+        if (!subUrl.startsWith("http://", true) && !subUrl.startsWith("https://", true)) return
+        val parentDir = videoFile.parentFile ?: return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val ext = when {
+                    subUrl.contains(".srt", true) -> "srt"
+                    subUrl.contains(".ass", true) -> "ass"
+                    subUrl.contains(".ssa", true) -> "ssa"
+                    else -> "vtt"
+                }
+                val safeLang = meta.subtitleLanguage.trim().lowercase(Locale.US)
+                    .filter { it in 'a'..'z' }.ifBlank { "en" }.take(3)
+                val targetFile = File(parentDir, "${videoFile.nameWithoutExtension}.$safeLang.$ext")
+                if (targetFile.exists() && targetFile.length() > 64L) return@launch
+                val req = Request.Builder().url(subUrl).get().build()
+                manifestHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@launch
+                    val bytes = resp.body?.bytes() ?: return@launch
+                    if (bytes.size in 32..(8 * 1024 * 1024)) {
+                        targetFile.writeBytes(bytes)
+                    }
+                }
+            }
+        }
+    }
+
     fun findEpisodeDownloadJob(mediaId: Int, season: Int, episode: Int): DownloadJob? {
         if (mediaId <= 0 || season <= 0 || episode <= 0) return null
         return synchronized(jobsById) {
@@ -725,9 +783,17 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                     return@forEach
                 }
                 val collected = mutableListOf<com.ariful.euthopiar.data.StreamSource>()
+                var bestSub: com.ariful.euthopiar.data.SubtitleTrack? = null
                 try {
                     withTimeoutOrNull(14_000L) {
                         repository.resolveStreamsProgressive(t).collect { batch ->
+                            if (batch.subtitles.isNotEmpty() && bestSub == null) {
+                                bestSub = batch.subtitles.firstOrNull { sub ->
+                                    sub.language.equals("en", true) || sub.label.contains("english", true)
+                                } ?: batch.subtitles.firstOrNull { sub ->
+                                    sub.language.equals("hi", true) || sub.label.contains("hindi", true)
+                                } ?: batch.subtitles.firstOrNull()
+                            }
                             if (batch.sources.isNotEmpty()) {
                                 val doneEarly = synchronized(collected) {
                                     val seen = collected.mapTo(HashSet()) { it.url }
@@ -764,7 +830,10 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                             backdropPath = t.item.backdropPath,
                             seasonNumber = s,
                             episodeNumber = e,
-                            episodeTitle = t.episodeTitle ?: title
+                            episodeTitle = t.episodeTitle ?: title,
+                            subtitleUrl = bestSub?.url,
+                            subtitleLanguage = bestSub?.language ?: "en",
+                            subtitleLabel = bestSub?.label ?: "Auto Sync"
                         ),
                         turboMode = _settings.value.turboMode
                     )
@@ -3063,6 +3132,7 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
             forcePersist = true,
             forceEmit = true
         )
+        syncSidecarSubtitleAsync(file, cur.meta)
         refreshStorageStats()
     }
 
@@ -3201,6 +3271,9 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                             put("episodeNumber", j.meta.episodeNumber ?: 0)
                             put("episodeTitle", j.meta.episodeTitle ?: "")
                             put("quality", j.meta.quality)
+                            put("subtitleUrl", j.meta.subtitleUrl ?: "")
+                            put("subtitleLanguage", j.meta.subtitleLanguage)
+                            put("subtitleLabel", j.meta.subtitleLabel)
                         })
                         val cArr = JSONArray()
                         j.chunks.forEach { c ->
@@ -3247,7 +3320,10 @@ class UniversalDownloadEngine private constructor(private val appContext: Contex
                     seasonNumber = metaObj?.optInt("seasonNumber")?.takeIf { it > 0 },
                     episodeNumber = metaObj?.optInt("episodeNumber")?.takeIf { it > 0 },
                     episodeTitle = metaObj?.optString("episodeTitle")?.ifBlank { null },
-                    quality = metaObj?.optString("quality").orEmpty()
+                    quality = metaObj?.optString("quality").orEmpty(),
+                    subtitleUrl = metaObj?.optString("subtitleUrl")?.ifBlank { null },
+                    subtitleLanguage = metaObj?.optString("subtitleLanguage")?.ifBlank { null } ?: "en",
+                    subtitleLabel = metaObj?.optString("subtitleLabel")?.ifBlank { null } ?: "Auto Sync"
                 )
                 val cArr = o.optJSONArray("chunks")
                 val chunks = buildList {

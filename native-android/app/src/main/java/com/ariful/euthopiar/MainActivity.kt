@@ -320,6 +320,7 @@ private fun AvoPlayNativeApp(
     var bufferMb by remember { mutableStateOf(prefs.getPlayerBufferMb()) }
 
     var watchlist by remember { mutableStateOf(prefs.getWatchlist()) }
+    var pinnedFavorites by remember { mutableStateOf(prefs.getPinnedFavorites()) }
     var continueWatching by remember { mutableStateOf(prefs.getContinueWatching()) }
     var favoriteChannelIds by remember { mutableStateOf(prefs.getFavoriteChannelIds()) }
     var recentSearches by remember { mutableStateOf(prefs.getRecentSearches()) }
@@ -560,6 +561,19 @@ private fun AvoPlayNativeApp(
         }
         watchlist = next
         prefs.saveWatchlist(next)
+    }
+
+    fun isPinnedFavorite(item: MediaItem): Boolean =
+        pinnedFavorites.any { it.id == item.id && it.mediaType == item.mediaType }
+
+    fun togglePinFavorite(item: MediaItem) {
+        val next = if (isPinnedFavorite(item)) {
+            pinnedFavorites.filterNot { it.id == item.id && it.mediaType == item.mediaType }
+        } else {
+            listOf(item) + pinnedFavorites
+        }
+        pinnedFavorites = next
+        prefs.savePinnedFavorites(next)
     }
 
     fun toggleFavoriteChannel(id: String) {
@@ -1374,7 +1388,9 @@ private fun AvoPlayNativeApp(
                         continueWatching = emptyList()
                         prefs.saveContinueWatching(emptyList())
                     },
-                    onToggleWatchlist = ::toggleWatchlist
+                    onToggleWatchlist = ::toggleWatchlist,
+                    pinnedFavorites = pinnedFavorites,
+                    onTogglePinFavorite = ::togglePinFavorite
                 )
 
                 NavTab.MUSIC -> MusicScreen(
@@ -1583,7 +1599,9 @@ private fun AvoPlayNativeApp(
                     onDownloadTarget = { target ->
                         downloadPickerTarget = target
                     },
-                    onOpenSimilar = { sim -> detailStack.add(sim) }
+                    onOpenSimilar = { sim -> detailStack.add(sim) },
+                    isPinnedFavorite = ::isPinnedFavorite,
+                    onTogglePinFavorite = ::togglePinFavorite
                 )
             }
         }

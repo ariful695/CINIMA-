@@ -60,6 +60,9 @@ class AvoApplication : Application(), ImageLoaderFactory {
         runCatching {
             com.ariful.euthopiar.engine.StreamAcceleratorEngine.init(appCtx)
         }
+        runCatching {
+            com.ariful.euthopiar.engine.WebViewCloudflareBypass.init(appCtx)
+        }
         val prefs = AppPreferences(appCtx)
         runCatching {
             PlayerPlaybackNetworking.configureDohProvider(

@@ -605,12 +605,17 @@ class NativePlayerActivity : AppCompatActivity() {
             // Once playback has already started mid-movie, allow longer throughput-aware extensions to survive network dips.
             val currentBuffered = active.bufferedPosition.coerceAtLeast(0L)
             val bufferedGrew = currentBuffered > lastBufferedSnapshotMs + 500L
-            val isNetworkActive = hasPlayedCurrentServer && StreamingPlaybackCacheManager.isActivelyReceivingBytes(3_500L)
-            val maxExtensions = if (hasPlayedCurrentServer) 4 else 1
+            val isNetworkActive = hasPlayedCurrentServer && StreamingPlaybackCacheManager.isActivelyReceivingBytes(3_000L)
+            val hasBackup = currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)
+            val maxExtensions = when {
+                hasPlayedCurrentServer && hasBackup -> 2
+                hasPlayedCurrentServer -> 4
+                else -> 1
+            }
             if ((bufferedGrew || isNetworkActive) && bufferingExtensionCount < maxExtensions) {
                 lastBufferedSnapshotMs = currentBuffered
                 bufferingExtensionCount++
-                uiHandler.postDelayed(bufferingTimeout, if (hasPlayedCurrentServer) 8_000L else 4_500L)
+                uiHandler.postDelayed(bufferingTimeout, if (hasPlayedCurrentServer) 5_500L else 3_800L)
                 return@Runnable
             }
             val preserved = capturePreservedPositionMs()
@@ -622,11 +627,8 @@ class NativePlayerActivity : AppCompatActivity() {
             if (!isLive && !active.isCurrentMediaItemSeekable && activeSeekPendingMs >= 4_000L && !activeUrl.contains("remux=1", true)) {
                 if (performServerRemuxSeek(preserved, allowSeekRescue = true)) return@Runnable
             }
-            // If this provider already played frames cleanly (or is the local proxy server), reconnect in-place before switching
             val isLocalProxy = activeUrl.contains("127.0.0.1:", true)
-            val hasBackup = currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)
             if (isLive && hasBackup) {
-                // Live TV: switch immediately to a healthy backup mirror on stall instead of hanging on a dead stream
                 com.ariful.euthopiar.engine.StreamAcceleratorEngine.recordPlaybackOutcome(activeUrl, success = false)
                 advanceToNextFallbackOrError("Live stream stalled · switching backup")
                 return@Runnable
@@ -638,7 +640,9 @@ class NativePlayerActivity : AppCompatActivity() {
                 startPlaybackUrl(activeUrl)
                 return@Runnable
             }
-            if (!isLive && (hasPlayedCurrentServer || isLocalProxy) && inPlaceReconnectCount < 2) {
+            // Silent switch: when a backup mirror exists, try at most 1 fast in-place reconnect before switching mirrors seamlessly
+            val maxInPlaceReconnects = if (hasBackup) 1 else 2
+            if (!isLive && (hasPlayedCurrentServer || isLocalProxy) && inPlaceReconnectCount < maxInPlaceReconnects) {
                 inPlaceReconnectCount++
                 if (activeUrl.contains("remux=1", true) && preserved >= 1_500L && performServerRemuxSeek(preserved)) {
                     return@Runnable
@@ -648,7 +652,8 @@ class NativePlayerActivity : AppCompatActivity() {
             }
             if (!hasBackup && !proxyRelayAttempted && tryProxyRelayForCurrentServer("Buffering timed out")) return@Runnable
             if (hasBackup) {
-                advanceToNextFallbackOrError("This stream did not respond in time")
+                com.ariful.euthopiar.engine.StreamAcceleratorEngine.recordPlaybackOutcome(activeUrl, success = false)
+                advanceToNextFallbackOrError("Switched to faster mirror")
             } else {
                 showPlaybackError("Playback timed out. Check your connection or switch servers.")
             }
@@ -1022,7 +1027,29 @@ class NativePlayerActivity : AppCompatActivity() {
         val subUrls = launchPayload?.subtitleUrls ?: intent.getStringArrayListExtra("EXTRA_SUBTITLE_URLS") ?: emptyList()
         val subLabels = launchPayload?.subtitleLabels ?: intent.getStringArrayListExtra("EXTRA_SUBTITLE_LABELS") ?: emptyList()
         val subLangs = launchPayload?.subtitleLangs ?: intent.getStringArrayListExtra("EXTRA_SUBTITLE_LANGS") ?: emptyList()
-        subtitleConfigs = subUrls.mapIndexedNotNull { idx, subUrl ->
+        val resolvedSubUrls: List<String>
+        val resolvedSubLabels: List<String>
+        val resolvedSubLangs: List<String>
+        if (subUrls.isEmpty() && isOfflinePlayback) {
+            val localVideoFile = runCatching {
+                val parsed = Uri.parse(streamUrl)
+                if (parsed.scheme.equals("file", true)) parsed.path?.let { java.io.File(it) }
+                else java.io.File(streamUrl)
+            }.getOrNull()
+            val synced = if (localVideoFile != null && localVideoFile.exists()) {
+                runCatching {
+                    UniversalDownloadEngine.getInstance(applicationContext).findLocalSubtitlesForVideo(localVideoFile)
+                }.getOrDefault(emptyList())
+            } else emptyList()
+            resolvedSubUrls = synced.map { it.url }
+            resolvedSubLabels = synced.map { it.label }
+            resolvedSubLangs = synced.map { it.language }
+        } else {
+            resolvedSubUrls = subUrls
+            resolvedSubLabels = subLabels
+            resolvedSubLangs = subLangs
+        }
+        subtitleConfigs = resolvedSubUrls.mapIndexedNotNull { idx, subUrl ->
             val trimmedSub = subUrl.trim()
             if (trimmedSub.isBlank() ||
                 (!trimmedSub.startsWith("http://", true) &&
@@ -1040,8 +1067,8 @@ class NativePlayerActivity : AppCompatActivity() {
             runCatching {
                 MediaItem.SubtitleConfiguration.Builder(Uri.parse(trimmedSub))
                     .setMimeType(mime)
-                    .setLabel(subLabels.getOrNull(idx) ?: "Subtitle ${idx + 1}")
-                    .setLanguage(subLangs.getOrNull(idx) ?: "en")
+                    .setLabel(resolvedSubLabels.getOrNull(idx) ?: "Subtitle ${idx + 1}")
+                    .setLanguage(resolvedSubLangs.getOrNull(idx) ?: "en")
                     .setSelectionFlags(if (idx == 0) C.SELECTION_FLAG_DEFAULT else 0)
                     .build()
             }.getOrNull()
@@ -6323,6 +6350,17 @@ class NativePlayerActivity : AppCompatActivity() {
                         uiIsBuffering = false
                         uiIsEnded = true
                         saveCurrentProgress(allowMomentPrefetch = false)
+                        if (!isLive && episodeNumber > 0 && seasonNumber > 0 && !nextEpCancelled && !nextEpLaunched &&
+                            prefs.getSettingBoolean("auto_next_episode", true)
+                        ) {
+                            uiShowNextEpCard = true
+                            uiNextEpCountdownSec = 3
+                            uiHandler.postDelayed({
+                                if (uiIsEnded && !nextEpCancelled && !nextEpLaunched && !isFinishing && !isDestroyed) {
+                                    launchNextEpisode()
+                                }
+                            }, 3_000L)
+                        }
                     }
                     Player.STATE_IDLE -> {
                         StreamingPlaybackCacheManager.setActivePlaybackStreaming(false)
@@ -7467,7 +7505,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 .ifBlank { "Server ${targetIdx + 2}/${fallbackUrls.size + 1}" }
             uiErrorMsg = null
             uiIsBuffering = true
-            showFailoverPill("Switching to $nextLabel")
+            showFailoverPill("Switched to $nextLabel")
             if (targetIdx + 1 < fallbackUrls.size) {
                 val upcomingUrl = fallbackUrls[targetIdx + 1]
                 if (upcomingUrl.startsWith("stremio-lazy://", ignoreCase = true)) {

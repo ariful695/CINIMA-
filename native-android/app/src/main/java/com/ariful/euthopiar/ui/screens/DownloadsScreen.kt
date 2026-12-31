@@ -60,6 +60,7 @@ import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -119,6 +120,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import java.io.File
 
 private enum class DownloadsTabFilter(val label: String) {
     ACTIVE("Active"),
@@ -300,13 +302,37 @@ fun DownloadsScreen(
                 }
             }
 
-            // Clear Failed shortcut
+            // Failed tab quick actions
             if (selectedFilter == DownloadsTabFilter.FAILED && failedJobs.isNotEmpty()) {
+                val retryableCount = failedJobs.count { it.state == DownloadState.FAILED }
                 item(key = "dl_clear_failed") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (retryableCount > 0) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0x2410B981))
+                                    .border(1.dp, AvoColors.Emerald.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        engine.retryAllFailed()
+                                        Toast.makeText(
+                                            context,
+                                            "Retrying $retryableCount failed download${if (retryableCount == 1) "" else "s"}",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(Icons.Rounded.Refresh, null, tint = AvoColors.Emerald, modifier = Modifier.size(15.dp))
+                                Text("Retry All Failed ($retryableCount)", color = AvoColors.Emerald, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
@@ -334,9 +360,16 @@ fun DownloadsScreen(
                 }
             } else {
                 items(displayedJobs.distinctBy { it.id }, key = { it.id }) { job ->
+                    val hasSyncedSubtitle = remember(job.id, job.outputPath, job.state) {
+                        job.state == DownloadState.COMPLETED &&
+                            job.outputPath.isNotBlank() &&
+                            runCatching { engine.findLocalSubtitlesForVideo(File(job.outputPath)).isNotEmpty() }
+                                .getOrDefault(false)
+                    }
                     DownloadJobCard(
                         job = job,
                         accent = accent,
+                        hasSyncedSubtitle = hasSyncedSubtitle,
                         isExpanded = expandedIds[job.id] == true,
                         onToggleExpand = { expandedIds[job.id] = !(expandedIds[job.id] ?: false) },
                         onPause = { engine.pauseJob(job.id) },
@@ -845,6 +878,7 @@ private fun VaultHeroWaveCard(
 private fun DownloadJobCard(
     job: DownloadJob,
     accent: Color,
+    hasSyncedSubtitle: Boolean = false,
     isExpanded: Boolean,
     onToggleExpand: () -> Unit,
     onPause: () -> Unit,
@@ -958,6 +992,26 @@ private fun DownloadJobCard(
                     }
                     if (job.turboMode) {
                         Icon(Icons.Rounded.Bolt, null, tint = Color(0xFF38BDF8), modifier = Modifier.size(13.dp))
+                    }
+                    if (hasSyncedSubtitle) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0x2410B981))
+                                .border(1.dp, AvoColors.Emerald.copy(alpha = 0.48f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(Icons.Rounded.Subtitles, null, tint = AvoColors.Emerald, modifier = Modifier.size(10.dp))
+                            Text(
+                                text = "CC Synced",
+                                color = AvoColors.Emerald,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
                 Text(

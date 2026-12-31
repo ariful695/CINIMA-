@@ -183,7 +183,9 @@ fun HomeScreen(
     onResumeProgress: (WatchProgressItem) -> Unit,
     onRemoveProgress: (String) -> Unit,
     onClearHistory: () -> Unit,
-    onToggleWatchlist: (MediaItem) -> Unit
+    onToggleWatchlist: (MediaItem) -> Unit,
+    pinnedFavorites: List<MediaItem> = emptyList(),
+    onTogglePinFavorite: (MediaItem) -> Unit = {}
 ) {
     var activePlatformHub by remember { mutableStateOf<StreamingPlatform?>(null) }
 
@@ -492,7 +494,7 @@ fun HomeScreen(
         contentPadding = PaddingValues(bottom = 110.dp),
         verticalArrangement = Arrangement.spacedBy(26.dp)
     ) {
-        item(key = "hero") {
+        item(key = "hero", contentType = "hero") {
             HeroCarouselBanner(
                 slides = heroSlides,
                 repository = repository,
@@ -503,19 +505,34 @@ fun HomeScreen(
             )
         }
 
-        item(key = "streamingPlatformsRow") {
+        item(key = "streamingPlatformsRow", contentType = "platforms") {
             StreamingPlatformsSection(
                 platforms = STREAMING_PLATFORMS,
                 onSelectPlatform = { activePlatformHub = it }
             )
         }
 
+        if (pinnedFavorites.isNotEmpty()) {
+            item(key = "pinnedFavorites", contentType = "carousel") {
+                MediaCarouselSection(
+                    title = "Pinned Favorites",
+                    subtitle = "Quick access to your pinned movies, shows & anime",
+                    items = pinnedFavorites,
+                    isLoading = false,
+                    isInWatchlist = isInWatchlist,
+                    onOpenDetails = onOpenDetails,
+                    onQuickPlay = onQuickPlay,
+                    onToggleWatchlist = onToggleWatchlist
+                )
+            }
+        }
+
         if (smartContinueWatching.isNotEmpty()) {
-            item(key = "continue") {
+            item(key = "continue", contentType = "continue") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     CarouselRowHeader(
                         title = "Continue Watching",
-                        subtitle = "Sorted by your latest activity",
+                        subtitle = "Sorted by your latest activity · Resume or jump straight in",
                         rightAction = {
                             Text(
                                 text = "Clear",
@@ -532,7 +549,11 @@ fun HomeScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        items(smartContinueWatching.distinctBy { it.key }, key = { it.key }) { progress ->
+                        items(
+                            items = smartContinueWatching.distinctBy { it.key },
+                            key = { it.key },
+                            contentType = { "continueCard" }
+                        ) { progress ->
                             LandscapeContinueCard(
                                 progress = progress,
                                 onResume = { onResumeProgress(progress) },
@@ -545,7 +566,7 @@ fun HomeScreen(
         }
 
         // ====== ANIME-DOMINANT PRIMARY SECTIONS ======
-        item(key = "animeTrending") {
+        item(key = "animeTrending", contentType = "carousel") {
             MediaCarouselSection(
                 title = "Top 10 Anime on AVOPLAY",
                 subtitle = "Most popular Japanese animation series today",

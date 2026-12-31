@@ -485,6 +485,62 @@ class AppPreferences(context: Context) {
         prefs.edit().putString(profileKey("watchlist_json"), arr.toString()).apply()
     }
 
+    fun getPinnedFavorites(): List<MediaItem> {
+        val raw = prefs.getString(profileKey("pinned_favorites_json"), null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val gIds = mutableListOf<Int>()
+                    o.optJSONArray("genreIds")?.let { ga ->
+                        for (g in 0 until ga.length()) {
+                            val gid = ga.optInt(g)
+                            if (gid > 0) gIds.add(gid)
+                        }
+                    }
+                    add(
+                        MediaItem(
+                            id = o.optInt("id"),
+                            mediaType = MediaType.from(o.optString("mediaType")),
+                            title = o.optString("title"),
+                            overview = o.optString("overview"),
+                            posterPath = o.optString("posterPath").ifBlank { null },
+                            backdropPath = o.optString("backdropPath").ifBlank { null },
+                            releaseDate = o.optString("releaseDate"),
+                            voteAverage = o.optDouble("voteAverage", 0.0),
+                            genreIds = gIds,
+                            originalLanguage = o.optString("originalLanguage", "en"),
+                            imdbId = o.optString("imdbId").ifBlank { null }
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun savePinnedFavorites(items: List<MediaItem>) {
+        val arr = JSONArray()
+        items.distinctBy { "${it.mediaType.value}:${it.id}" }.take(40).forEach { item ->
+            arr.put(JSONObject().apply {
+                put("id", item.id)
+                put("mediaType", item.mediaType.value)
+                put("title", item.title)
+                put("overview", item.overview)
+                put("posterPath", item.posterPath ?: "")
+                put("backdropPath", item.backdropPath ?: "")
+                put("releaseDate", item.releaseDate)
+                put("voteAverage", item.voteAverage)
+                put("genreIds", JSONArray(item.genreIds))
+                put("originalLanguage", item.originalLanguage)
+                put("imdbId", item.imdbId ?: "")
+            })
+        }
+        prefs.edit().putString(profileKey("pinned_favorites_json"), arr.toString()).apply()
+    }
+
     fun getContinueWatching(): List<WatchProgressItem> {
         val raw = prefs.getString(profileKey("continue_watching_json"), null) ?: return emptyList()
         return try {

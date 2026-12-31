@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tv
@@ -112,7 +113,9 @@ fun MediaDetailsScreen(
     onToggleWatchlist: (MediaItem) -> Unit,
     onSelectTargetToPlay: (ServerPickerTarget) -> Unit,
     onDownloadTarget: (ServerPickerTarget) -> Unit = {},
-    onOpenSimilar: (MediaItem) -> Unit
+    onOpenSimilar: (MediaItem) -> Unit,
+    isPinnedFavorite: (MediaItem) -> Boolean = { false },
+    onTogglePinFavorite: (MediaItem) -> Unit = {}
 ) {
     val accent = LocalAccentColor.current
     val context = LocalContext.current
@@ -624,8 +627,10 @@ fun MediaDetailsScreen(
                             Text(
                                 text = playLabel,
                                 color = Color(0xFF020617),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.ExtraBold
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                             )
                         }
 
@@ -637,7 +642,7 @@ fun MediaDetailsScreen(
                                 .clip(RoundedCornerShape(50))
                                 .background(AvoColors.TileDark)
                                 .border(1.dp, AvoColors.GlassBorderStrong, RoundedCornerShape(50))
-                                .padding(horizontal = 16.dp),
+                                .padding(horizontal = 12.dp),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -653,6 +658,34 @@ fun MediaDetailsScreen(
                                 color = Color.White,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
+                        val isPinned = isPinnedFavorite(activeItem)
+                        val pinTap = rememberSpringTapModifier(
+                            onClick = { onTogglePinFavorite(activeItem) },
+                            scaleDown = 0.9f
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .then(pinTap)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isPinned) Color(0xFFF59E0B).copy(alpha = 0.24f) else AvoColors.TileDark
+                                )
+                                .border(
+                                    1.dp,
+                                    if (isPinned) Color(0xFFFBBF24).copy(alpha = 0.65f) else AvoColors.GlassBorderStrong,
+                                    CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = if (isPinned) "Unpin Favorite" else "Pin Favorite",
+                                tint = if (isPinned) Color(0xFFFBBF24) else Color.White,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
 
@@ -867,7 +900,11 @@ fun MediaDetailsScreen(
                         )
                     }
                 } else {
-                    items(episodes.distinctBy { "${it.seasonNumber}-${it.episodeNumber}" }, key = { "ep-${it.seasonNumber}-${it.episodeNumber}" }) { ep ->
+                    items(
+                        items = episodes.distinctBy { "${it.seasonNumber}-${it.episodeNumber}" },
+                        key = { "ep-${it.seasonNumber}-${it.episodeNumber}" },
+                        contentType = { "episode" }
+                    ) { ep ->
                         EpisodeCardRow(
                             episode = ep,
                             downloadJob = episodeJobsMap[ep.episodeNumber],

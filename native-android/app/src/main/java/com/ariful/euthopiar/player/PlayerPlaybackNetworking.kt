@@ -55,9 +55,11 @@ object PlayerPlaybackNetworking {
 
     private data class CachedDnsEntry(val addresses: List<InetAddress>, val timestampMs: Long)
     private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>()
+    private val dnsNegativeCache = ConcurrentHashMap<String, Long>()
     private val dnsRefreshing = ConcurrentHashMap.newKeySet<String>()
     private const val DNS_CACHE_TTL_MS = 30 * 60 * 1000L
     private const val DNS_STALE_MAX_MS = 6 * 60 * 60 * 1000L
+    private const val DNS_NEGATIVE_TTL_MS = 45 * 1000L
 
     private val DEFAULT_PREWARM_HOSTS = listOf(
         "api.themoviedb.org",
@@ -91,9 +93,9 @@ object PlayerPlaybackNetworking {
 
     private val dohBootstrapClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(2500, TimeUnit.MILLISECONDS)
-            .readTimeout(2500, TimeUnit.MILLISECONDS)
-            .callTimeout(3500, TimeUnit.MILLISECONDS)
+            .connectTimeout(1_600, TimeUnit.MILLISECONDS)
+            .readTimeout(1_800, TimeUnit.MILLISECONDS)
+            .callTimeout(2_200, TimeUnit.MILLISECONDS)
             .build()
     }
 
@@ -164,6 +166,10 @@ object PlayerPlaybackNetworking {
                     }
                 }
             }
+            val negUntil = dnsNegativeCache[hostname]
+            if (negUntil != null && now < negUntil) {
+                throw UnknownHostException("Cached DNS failure: $hostname")
+            }
             return resolveFreshAndStore(hostname, now)
         }
 
@@ -187,42 +193,41 @@ object PlayerPlaybackNetworking {
             }
 
             val resolved: List<InetAddress> = if (dohUrl != null) {
-                // Race System DNS against speculative DoH fallback so ISP DNS stalls resolve in <=450ms
+                // Probe System DNS first without wasting a second thread sleeping in DoH; fall back immediately on error/empty/timeout
                 val sysFuture = dnsWorkerPool.submit<List<InetAddress>> { Dns.SYSTEM.lookup(hostname) }
-                val dohFuture = dnsWorkerPool.submit<List<InetAddress>> {
-                    Thread.sleep(160L)
-                    resolveWithFallbackDoh()
-                }
                 val sys = try {
-                    sysFuture.get(450L, TimeUnit.MILLISECONDS)
+                    sysFuture.get(380L, TimeUnit.MILLISECONDS)
                 } catch (_: Throwable) {
+                    sysFuture.cancel(true)
                     emptyList()
                 }
                 val validSys = sys.filterNot { it.isLoopbackAddress || it.isAnyLocalAddress }
                 if (validSys.isNotEmpty()) {
-                    dohFuture.cancel(true)
                     validSys
                 } else {
-                    val dohRes = try {
-                        dohFuture.get(2_800L, TimeUnit.MILLISECONDS)
-                    } catch (_: Throwable) {
-                        emptyList()
-                    }
+                    val dohRes = resolveWithFallbackDoh()
                     if (dohRes.isNotEmpty()) {
                         dohRes
                     } else if (sys.isNotEmpty()) {
                         sys
                     } else {
-                        runCatching { Dns.SYSTEM.lookup(hostname) }.getOrElse {
-                            throw UnknownHostException("Unable to resolve host: $hostname")
-                        }
+                        dnsNegativeCache[hostname] = System.currentTimeMillis() + DNS_NEGATIVE_TTL_MS
+                        throw UnknownHostException("Unable to resolve host: $hostname")
                     }
                 }
             } else {
-                Dns.SYSTEM.lookup(hostname)
+                try {
+                    Dns.SYSTEM.lookup(hostname)
+                } catch (e: UnknownHostException) {
+                    dnsNegativeCache[hostname] = System.currentTimeMillis() + DNS_NEGATIVE_TTL_MS
+                    throw e
+                }
             }
             val ordered = interleaveIpv4First(resolved)
-            if (ordered.isNotEmpty()) dnsCache[hostname] = CachedDnsEntry(ordered, now)
+            if (ordered.isNotEmpty()) {
+                dnsNegativeCache.remove(hostname)
+                dnsCache[hostname] = CachedDnsEntry(ordered, now)
+            }
             return ordered
         }
 

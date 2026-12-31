@@ -99,6 +99,8 @@ import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -183,6 +185,18 @@ private data class GroupedChannelEntry(
     val primary: LiveChannel,
     val feeds: List<LiveChannel>
 )
+
+private val OFFLINE_CHANNEL_TAG_REGEX = Regex("\\[(?:offline|dead|down|broken)\\]", RegexOption.IGNORE_CASE)
+
+private fun isOfflineLiveChannel(ch: LiveChannel): Boolean {
+    val name = ch.name
+    val low = name.lowercase()
+    if (OFFLINE_CHANNEL_TAG_REGEX.containsMatchIn(name)) return true
+    if (low.contains("(offline)") || low.contains("(dead)") || low.endsWith(" offline") || low.endsWith(" dead")) return true
+    return runCatching {
+        com.ariful.euthopiar.engine.StreamAcceleratorEngine.isHostPersistentlyUnhealthy(ch.streamUrl)
+    }.getOrDefault(false)
+}
 
 private data class CatBucket(
     val label: String,
@@ -603,6 +617,8 @@ fun LiveTvScreen(
     var selectedCategoryId by remember { mutableStateOf<String?>(null) }
     var selectedNetworkId by remember { mutableStateOf<String?>(null) }
     var favoritesOnly by remember { mutableStateOf(false) }
+    var hideDeadChannels by remember { mutableStateOf(true) }
+    var hiddenOfflineCount by remember { mutableIntStateOf(0) }
     var visibleCount by remember { mutableIntStateOf(LIVE_PAGE_SIZE) }
     val channelsHubListState = rememberLazyListState()
     val channelsDrillListState = rememberLazyListState()
@@ -1416,10 +1432,11 @@ fun LiveTvScreen(
 
     // Grouped channels computed off the main thread with O(1) HashSet dedup & cached base names
     var groupedChannels by remember { mutableStateOf<List<GroupedChannelEntry>>(emptyList()) }
-    LaunchedEffect(channels, selectedCategoryId, selectedNetworkId, searchQuery, favoritesOnly, favoriteChannelIds) {
+    LaunchedEffect(channels, selectedCategoryId, selectedNetworkId, searchQuery, favoritesOnly, favoriteChannelIds, hideDeadChannels) {
         val chSnapshot = channels
         if (chSnapshot.isEmpty()) {
             groupedChannels = emptyList()
+            hiddenOfflineCount = 0
             return@LaunchedEffect
         }
         val q = searchQuery.trim().lowercase()
@@ -1427,7 +1444,8 @@ fun LiveTvScreen(
         val activeNetId = selectedNetworkId
         val favOnly = favoritesOnly
         val favSnapshot = favoriteChannelIds
-        val computed = withContext(Dispatchers.Default) {
+        val hideDead = hideDeadChannels
+        val (computed, offlineHidden) = withContext(Dispatchers.Default) {
             val terms = if (q.isNotBlank()) q.split(WHITESPACE_SPLIT_REGEX).filter { it.isNotBlank() } else emptyList()
             val cleanNameCache = hashMapOf<String, String>()
             fun cachedCleanName(raw: String): String {
@@ -1472,8 +1490,10 @@ fun LiveTvScreen(
                 }
             }
 
-            groupMap.entries.mapNotNull { (key, localFeeds) ->
-                if (favOnly && localFeeds.none { favSnapshot.contains(it.id) }) return@mapNotNull null
+            var deadCount = 0
+            val entries = groupMap.entries.mapNotNull { (key, localFeeds) ->
+                val isFav = localFeeds.any { favSnapshot.contains(it.id) }
+                if (favOnly && !isFav) return@mapNotNull null
                 val globalFeeds = globalMirrorsMap[key].orEmpty()
                 val combinedSeen = HashSet<String>(localFeeds.size + globalFeeds.size)
                 val combinedFeeds = ArrayList<LiveChannel>(localFeeds.size + globalFeeds.size)
@@ -1483,8 +1503,19 @@ fun LiveTvScreen(
                 for (f in globalFeeds) {
                     if (combinedSeen.add(f.streamUrl.trim().lowercase())) combinedFeeds.add(f)
                 }
-                val sorted = combinedFeeds.sortedByDescending { scoreLiveFeedPriority(it) }
-                val primary = localFeeds.maxByOrNull { scoreLiveFeedPriority(it) } ?: sorted.first()
+                val hasOnlineFeed = combinedFeeds.any { !isOfflineLiveChannel(it) }
+                if (!hasOnlineFeed) {
+                    deadCount++
+                    if (hideDead && !isFav && !favOnly) return@mapNotNull null
+                }
+                val sorted = combinedFeeds.sortedWith(
+                    compareByDescending<LiveChannel> { !isOfflineLiveChannel(it) }
+                        .thenByDescending { scoreLiveFeedPriority(it) }
+                )
+                val primary = localFeeds.maxWithOrNull(
+                    compareBy<LiveChannel> { !isOfflineLiveChannel(it) }
+                        .thenBy { scoreLiveFeedPriority(it) }
+                )?.takeIf { !isOfflineLiveChannel(it) || !hasOnlineFeed } ?: sorted.first()
                 val primaryUrlLow = primary.streamUrl.trim().lowercase()
                 val reorderedFeeds = ArrayList<LiveChannel>(sorted.size)
                 reorderedFeeds.add(primary)
@@ -1500,16 +1531,21 @@ fun LiveTvScreen(
                 )
             }.sortedWith(
                 compareByDescending<GroupedChannelEntry> { entry ->
+                    entry.feeds.any { favSnapshot.contains(it.id) }
+                }.thenByDescending { entry ->
                     val nameLow = entry.primary.name.lowercase()
                     when {
+                        isOfflineLiveChannel(entry.primary) -> -2
                         nameLow.contains("geo-blocked") || nameLow.contains("[geo") -> -1
                         scoreLiveSourceName(entry.primary.playlistName) >= 90 -> 2
                         else -> 1
                     }
                 }.thenByDescending { scoreLiveFeedPriority(it.primary) }
             )
+            entries to deadCount
         }
         groupedChannels = computed
+        hiddenOfflineCount = offlineHidden
     }
 
     val pagedGroups = remember(groupedChannels, visibleCount) {
@@ -1864,6 +1900,51 @@ fun LiveTvScreen(
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 112.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            if (!channelsLoading && (hiddenOfflineCount > 0 || !hideDeadChannels)) {
+                                item(key = "liveOfflineToggleBar") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 2.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "${groupedChannels.size} channels · favorites pinned",
+                                            color = Color.White.copy(alpha = 0.56f),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(if (hideDeadChannels) Color.White.copy(alpha = 0.08f) else Color(0x28F59E0B))
+                                                .border(
+                                                    1.dp,
+                                                    if (hideDeadChannels) Color.White.copy(alpha = 0.16f) else Color(0x66F59E0B),
+                                                    RoundedCornerShape(999.dp)
+                                                )
+                                                .clickable { hideDeadChannels = !hideDeadChannels }
+                                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (hideDeadChannels) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                contentDescription = null,
+                                                tint = if (hideDeadChannels) Color.White.copy(alpha = 0.78f) else Color(0xFFFCD34D),
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = if (hideDeadChannels) "+$hiddenOfflineCount offline hidden" else "Hide offline ($hiddenOfflineCount)",
+                                                color = if (hideDeadChannels) Color.White.copy(alpha = 0.82f) else Color(0xFFFCD34D),
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             if (channelsLoading && channels.isEmpty()) {
                                 items(4, key = { "chskel-$it" }) {
                                     Row(
@@ -1880,18 +1961,35 @@ fun LiveTvScreen(
                                 }
                             } else if (pagedGroups.isEmpty()) {
                                 item(key = "emptyChannelsState") {
-                                    Box(
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(vertical = 48.dp),
-                                        contentAlignment = Alignment.Center
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Text(
-                                            text = "No channels available in this club",
+                                            text = if (hideDeadChannels && hiddenOfflineCount > 0)
+                                                "All $hiddenOfflineCount channels here look offline"
+                                            else "No channels available in this club",
                                             color = Color.White.copy(alpha = 0.72f),
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Medium
                                         )
+                                        if (hideDeadChannels && hiddenOfflineCount > 0) {
+                                            Text(
+                                                text = "Show offline channels",
+                                                color = Color(0xFFFCD34D),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(Color(0x28F59E0B))
+                                                    .border(1.dp, Color(0x66F59E0B), RoundedCornerShape(999.dp))
+                                                    .clickable { hideDeadChannels = false }
+                                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                                            )
+                                        }
                                     }
                                 }
                             } else {

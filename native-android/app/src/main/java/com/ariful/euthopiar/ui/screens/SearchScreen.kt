@@ -59,6 +59,86 @@ import java.util.concurrent.ConcurrentHashMap
 private val searchMemoryCache = ConcurrentHashMap<String, Pair<List<MediaItem>, Long>>()
 private val discoverMemoryCache = ConcurrentHashMap<String, Pair<List<MediaItem>, Long>>()
 
+private val FRANCHISE_STOP_WORDS = setOf(
+    "the", "and", "of", "in", "to", "a", "an", "for", "on", "at", "movie", "film",
+    "part", "vol", "season", "episode", "chapter", "special", "new", "return", "rise"
+)
+
+private val KNOWN_FRANCHISE_ROOTS = listOf(
+    "doraemon" to "Doraemon",
+    "shin chan" to "Crayon Shin-chan",
+    "shinchan" to "Crayon Shin-chan",
+    "crayon shin" to "Crayon Shin-chan",
+    "naruto" to "Naruto",
+    "one piece" to "One Piece",
+    "dragon ball" to "Dragon Ball",
+    "pokemon" to "Pokémon",
+    "pokémon" to "Pokémon",
+    "demon slayer" to "Demon Slayer",
+    "kimetsu" to "Demon Slayer",
+    "jujutsu kaisen" to "Jujutsu Kaisen",
+    "attack on titan" to "Attack on Titan",
+    "bleach" to "Bleach",
+    "detective conan" to "Detective Conan",
+    "my hero academia" to "My Hero Academia",
+    "solo leveling" to "Solo Leveling",
+    "chainsaw man" to "Chainsaw Man",
+    "harry potter" to "Harry Potter",
+    "john wick" to "John Wick",
+    "avengers" to "Avengers",
+    "spider-man" to "Spider-Man",
+    "spider man" to "Spider-Man",
+    "batman" to "Batman",
+    "fast & furious" to "Fast & Furious",
+    "fast and furious" to "Fast & Furious",
+    "bahubali" to "Baahubali",
+    "baahubali" to "Baahubali",
+    "kgf" to "K.G.F",
+    "pushpa" to "Pushpa",
+    "hera pheri" to "Hera Pheri",
+    "golmaal" to "Golmaal",
+    "singham" to "Singham",
+    "dhoom" to "Dhoom"
+)
+
+private fun isAnimeSearchItem(item: MediaItem): Boolean =
+    AvoRepository.isLikelyAnimeTarget(item.genreIds, item.originalLanguage, item.title)
+
+private fun isHindiSearchItem(item: MediaItem): Boolean =
+    item.originalLanguage.equals("hi", ignoreCase = true) ||
+        item.title.contains("hindi", ignoreCase = true) ||
+        item.overview.contains("bollywood", ignoreCase = true)
+
+private fun detectFranchiseLabel(title: String): String? {
+    val clean = title.trim()
+    if (clean.length < 4) return null
+    val low = clean.lowercase()
+    for ((needle, display) in KNOWN_FRANCHISE_ROOTS) {
+        if (low.contains(needle)) return display
+    }
+    val beforeSep = clean.substringBefore(":").substringBefore(" - ").substringBefore(" – ").trim()
+    val words = beforeSep.split(Regex("\\s+")).filter { it.length >= 2 }
+    if (words.isEmpty()) return null
+    val first = words.first()
+    val firstLow = first.lowercase().filter { it.isLetterOrDigit() }
+    if (firstLow.length < 4 || firstLow in FRANCHISE_STOP_WORDS) return null
+    return first.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+}
+
+private data class FranchiseCluster(
+    val label: String,
+    val count: Int,
+    val items: List<MediaItem>
+)
+
+private fun applySearchTypeFilter(list: List<MediaItem>, filter: String): List<MediaItem> = when (filter) {
+    "movie" -> list.filter { it.mediaType.value == "movie" }
+    "tv" -> list.filter { it.mediaType.value == "tv" }
+    "anime" -> list.filter(::isAnimeSearchItem)
+    "hindi" -> list.filter(::isHindiSearchItem)
+    else -> list
+}
+
 @Composable
 fun SearchScreen(
     repository: AvoRepository,
@@ -74,11 +154,13 @@ fun SearchScreen(
     var query by remember { mutableStateOf("") }
     var typeFilter by remember { mutableStateOf("all") }
     var selectedGenreId by remember { mutableStateOf<Int?>(null) }
+    var selectedFranchise by remember { mutableStateOf<String?>(null) }
     var rawResults by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var items by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
 
     LaunchedEffect(query, selectedGenreId, typeFilter) {
+        selectedFranchise = null
         val clean = query.trim()
         val now = System.currentTimeMillis()
         val cacheTtlMs = 10L * 60L * 1000L
@@ -87,11 +169,7 @@ fun SearchScreen(
             val cached = searchMemoryCache[cacheKey]?.takeIf { now - it.second < cacheTtlMs }?.first
             if (cached != null) {
                 rawResults = cached
-                items = when (typeFilter) {
-                    "movie" -> cached.filter { it.mediaType.value == "movie" }
-                    "tv" -> cached.filter { it.mediaType.value == "tv" }
-                    else -> cached
-                }
+                items = applySearchTypeFilter(cached, typeFilter)
                 isLoading = false
                 return@LaunchedEffect
             }
@@ -99,11 +177,7 @@ fun SearchScreen(
             if (rawResults.isNotEmpty()) {
                 val localHits = rawResults.filter { it.title.contains(clean, ignoreCase = true) }
                 if (localHits.isNotEmpty()) {
-                    items = when (typeFilter) {
-                        "movie" -> localHits.filter { it.mediaType.value == "movie" }
-                        "tv" -> localHits.filter { it.mediaType.value == "tv" }
-                        else -> localHits
-                    }
+                    items = applySearchTypeFilter(localHits, typeFilter)
                 }
             }
             delay(180L)
@@ -115,16 +189,16 @@ fun SearchScreen(
                 searchMemoryCache.remove(oldestKey)
             }
             rawResults = found
-            items = when (typeFilter) {
-                "movie" -> found.filter { it.mediaType.value == "movie" }
-                "tv" -> found.filter { it.mediaType.value == "tv" }
-                else -> found
-            }
+            items = applySearchTypeFilter(found, typeFilter)
             onAddRecentSearch(clean)
             isLoading = false
         } else if (typeFilter != "all" || selectedGenreId != null) {
             val effectiveType = if (typeFilter == "tv") "tv" else "movie"
-            val dKey = "${effectiveType}_${selectedGenreId ?: "all"}"
+            val effectiveGenre = when {
+                typeFilter == "anime" -> 16
+                else -> selectedGenreId
+            }
+            val dKey = "${typeFilter}_${effectiveType}_${effectiveGenre ?: "all"}"
             val cached = discoverMemoryCache[dKey]?.takeIf { now - it.second < cacheTtlMs }?.first
             if (cached != null) {
                 rawResults = cached
@@ -133,14 +207,25 @@ fun SearchScreen(
                 return@LaunchedEffect
             }
             isLoading = true
-            val found = repository.discoverByFilters(
-                typeFilter = effectiveType,
-                genreId = selectedGenreId,
-                year = null
-            )
+            val found = when (typeFilter) {
+                "anime" -> {
+                    val animeList = repository.getTrendingAnime()
+                    if (selectedGenreId != null) animeList.filter { it.genreIds.contains(selectedGenreId) }
+                    else animeList
+                }
+                "hindi" -> {
+                    val base = repository.searchMulti("hindi")
+                    base.ifEmpty { repository.discoverByFilters("movie", selectedGenreId, null) }
+                }
+                else -> repository.discoverByFilters(
+                    typeFilter = effectiveType,
+                    genreId = effectiveGenre,
+                    year = null
+                )
+            }
             discoverMemoryCache[dKey] = found to System.currentTimeMillis()
             rawResults = found
-            items = found
+            items = applySearchTypeFilter(found, typeFilter).ifEmpty { found }
             isLoading = false
         } else {
             val cached = discoverMemoryCache["trending_today"]?.takeIf { now - it.second < cacheTtlMs }?.first
@@ -157,6 +242,27 @@ fun SearchScreen(
             items = found
             isLoading = false
         }
+    }
+
+    val franchiseClusters = remember(items, query) {
+        if (query.isBlank() && items.size < 6) emptyList()
+        else {
+            val groups = LinkedHashMap<String, MutableList<MediaItem>>()
+            items.distinctBy { "${it.mediaType.value}-${it.id}" }.forEach { item ->
+                val label = detectFranchiseLabel(item.title) ?: return@forEach
+                groups.getOrPut(label) { mutableListOf() }.add(item)
+            }
+            groups.entries
+                .filter { it.value.size >= 2 }
+                .map { FranchiseCluster(it.key, it.value.size, it.value) }
+                .sortedByDescending { it.count }
+                .take(8)
+        }
+    }
+
+    val displayedItems = remember(items, selectedFranchise, franchiseClusters) {
+        val chosen = selectedFranchise ?: return@remember items
+        franchiseClusters.firstOrNull { it.label == chosen }?.items ?: items
     }
 
     LazyVerticalGrid(
@@ -228,24 +334,46 @@ fun SearchScreen(
                     }
                 }
 
-                // Type Filter Pills
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("all" to "All", "movie" to "Movies", "tv" to "Series").forEach { (id, label) ->
+                // Smart Type, Anime & Hindi Filter Pills
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val chips = listOf(
+                        "all" to "All",
+                        "anime" to "Anime",
+                        "hindi" to "Hindi",
+                        "movie" to "Movies",
+                        "tv" to "Series"
+                    )
+                    items(chips, key = { it.first }) { (id, label) ->
                         val active = typeFilter == id
+                        val count = if (query.isNotBlank() && rawResults.isNotEmpty() && id != "all") {
+                            applySearchTypeFilter(rawResults, id).size
+                        } else 0
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(if (active) Color.White.copy(alpha = 0.22f) else AvoColors.TileDark)
+                                .background(
+                                    when {
+                                        active && id == "hindi" -> Color(0xFF059669).copy(alpha = 0.45f)
+                                        active && id == "anime" -> Color(0xFF7C3AED).copy(alpha = 0.45f)
+                                        active -> Color.White.copy(alpha = 0.22f)
+                                        else -> AvoColors.TileDark
+                                    }
+                                )
                                 .border(
                                     1.dp,
-                                    if (active) Color.White.copy(alpha = 0.62f) else AvoColors.GlassBorder,
+                                    when {
+                                        active && id == "hindi" -> Color(0xFF34D399)
+                                        active && id == "anime" -> Color(0xFFA78BFA)
+                                        active -> Color.White.copy(alpha = 0.62f)
+                                        else -> AvoColors.GlassBorder
+                                    },
                                     RoundedCornerShape(50)
                                 )
                                 .clickable { typeFilter = id }
-                                .padding(horizontal = 16.dp, vertical = 7.dp)
+                                .padding(horizontal = 14.dp, vertical = 7.dp)
                         ) {
                             Text(
-                                text = label,
+                                text = if (count > 0) "$label ($count)" else label,
                                 color = Color.White,
                                 fontSize = 12.sp,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
@@ -316,9 +444,50 @@ fun SearchScreen(
                     }
                 }
 
+                if (franchiseClusters.isNotEmpty()) {
+                    Text(
+                        text = "Franchise Collections",
+                        color = AvoColors.TextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(franchiseClusters, key = { "fr-${it.label}" }) { cluster ->
+                            val active = selectedFranchise == cluster.label
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (active) accent.copy(alpha = 0.34f) else AvoColors.TileDark)
+                                    .border(
+                                        1.dp,
+                                        if (active) accent.copy(alpha = 0.78f) else AvoColors.GlassBorderStrong,
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable {
+                                        selectedFranchise = if (active) null else cluster.label
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = "${cluster.label} · ${cluster.count} titles",
+                                    color = Color.White,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = if (query.isNotBlank()) "Results" else "Trending Now",
+                    text = when {
+                        selectedFranchise != null -> "$selectedFranchise Collection (${displayedItems.size})"
+                        query.isNotBlank() -> "Results (${displayedItems.size})"
+                        typeFilter == "anime" -> "Trending Anime"
+                        typeFilter == "hindi" -> "Hindi Movies & Shows"
+                        else -> "Trending Now"
+                    },
                     color = Color.White,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold
@@ -326,12 +495,16 @@ fun SearchScreen(
             }
         }
 
-        if (isLoading && items.isEmpty()) {
+        if (isLoading && displayedItems.isEmpty()) {
             items(9) {
                 ShimmerBox(modifier = Modifier.height(175.dp))
             }
         } else {
-            items(items.distinctBy { "${it.mediaType.value}-${it.id}" }, key = { "s-${it.mediaType.value}-${it.id}" }) { item ->
+            items(
+                items = displayedItems.distinctBy { "${it.mediaType.value}-${it.id}" },
+                key = { "s-${it.mediaType.value}-${it.id}" },
+                contentType = { "searchCard" }
+            ) { item ->
                 PosterMediaCard(
                     item = item,
                     isInWatchlist = isInWatchlist(item),

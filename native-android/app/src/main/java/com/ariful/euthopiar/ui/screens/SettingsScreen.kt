@@ -327,7 +327,7 @@ private val SETTINGS_SEARCH_INDEX = listOf(
     SettingsIndexItem("simkl", "Simkl Watchlist & History", "Live scrobbling & Plan to Watch sync", EuthopiarSettingsRoute.INTEGRATIONS, Icons.Outlined.Cable, "anime sync"),
     SettingsIndexItem("trakt", "Trakt.tv Tracking", "Scrobbling, watchlist, resume & lists sync", EuthopiarSettingsRoute.INTEGRATIONS, Icons.Outlined.Cable, "history sync"),
     SettingsIndexItem("tvcompanion", "AVOPLAY TV Companion", "Pair & control playback on Android TV", EuthopiarSettingsRoute.TV_COMPANION, Icons.Outlined.Tv, "remote cast tv"),
-    SettingsIndexItem("plugins", "Plugins & Scrapers", "Repositories, Stremio/Nuvio/CloudStream & health", EuthopiarSettingsRoute.PLUGINS, Icons.Outlined.Extension, "addons sources"),
+    SettingsIndexItem("plugins", "Plugins & Scrapers", "Repositories, Stremio/Nuvio & health", EuthopiarSettingsRoute.PLUGINS, Icons.Outlined.Extension, "addons sources"),
     SettingsIndexItem("cache", "Clear Cache & Breakdown", "Artwork, player & HTTP cache files", EuthopiarSettingsRoute.STORAGE, Icons.Outlined.CleaningServices, "storage space free"),
     SettingsIndexItem("maxcache", "Maximum Cache Limit", "Cap automatic disk cache between 250 MB and 2 GB", EuthopiarSettingsRoute.STORAGE, Icons.Outlined.Storage, "quota limit size"),
     SettingsIndexItem("retention", "Automatic Cache Cleanup", "Prune stale video & poster cache files automatically", EuthopiarSettingsRoute.STORAGE, Icons.Outlined.Storage, "days auto delete"),
@@ -519,7 +519,7 @@ fun SettingsScreen(
     var providerSearch by remember { mutableStateOf("") }
     var providerFilter by remember { mutableStateOf("All") }
     val allProviders = remember(customProviders) {
-        DefaultProviders.NUVIO_REPOS + DefaultProviders.CLOUDSTREAM_REPOS + DefaultProviders.STREMIO_ADDONS + customProviders
+        DefaultProviders.NUVIO_REPOS + DefaultProviders.STREMIO_ADDONS + customProviders.filterNot { it.kind == ProviderKind.CLOUDSTREAM }
     }
     val totalScrapersCount = remember(allProviders) {
         allProviders.sumOf { maxOf(1, it.pluginCount) }
@@ -529,6 +529,7 @@ fun SettingsScreen(
     }
     val providerHealth = remember { mutableStateMapOf<String, ProviderHealthEntry>() }
     var isCheckingProviders by remember { mutableStateOf(false) }
+    var scraperHealthTick by remember { mutableIntStateOf(0) }
     val expandedRepoIds = remember { mutableStateMapOf<String, Boolean>() }
     val loadingRepoIds = remember { mutableStateMapOf<String, Boolean>() }
     val repoPluginsMap = remember { mutableStateMapOf<String, List<RepoPluginDisplayItem>>() }
@@ -2328,7 +2329,6 @@ fun SettingsScreen(
                         val catOk = when (providerFilter) {
                             "All" -> true
                             "Nuvio" -> p.kind == ProviderKind.NUVIO
-                            "CloudStream" -> p.kind == ProviderKind.CLOUDSTREAM
                             "Stremio" -> p.kind == ProviderKind.STREMIO
                             "Hindi & Bengali" -> p.category.equals("Hindi & Regional", true) || p.category.equals("Hindi & Bengali", true)
                             "Anime" -> p.category.equals("Anime", true)
@@ -2342,9 +2342,8 @@ fun SettingsScreen(
                             p.description.lowercase().contains(qTrim) ||
                             p.category.lowercase().contains(qTrim)
                     }
-                    val filteredCustom = customProviders.filter(::matchesFilter)
+                    val filteredCustom = customProviders.filterNot { it.kind == ProviderKind.CLOUDSTREAM }.filter(::matchesFilter)
                     val filteredNuvio = DefaultProviders.NUVIO_REPOS.filter(::matchesFilter)
-                    val filteredCloudStream = DefaultProviders.CLOUDSTREAM_REPOS.filter(::matchesFilter)
                     val filteredStremio = DefaultProviders.STREMIO_ADDONS.filter(::matchesFilter)
 
                     Column(modifier = Modifier.fillMaxSize()) {
@@ -2398,6 +2397,108 @@ fun SettingsScreen(
                                         HealthCountChip("Slow: $degradedCount", Color(0xFFF59E0B), Modifier.weight(1f))
                                         HealthCountChip("Offline: $offlineCount", Color(0xFFF87171), Modifier.weight(1f))
                                     }
+                                    val scraperHealth = remember(scraperHealthTick, isCheckingProviders, route) {
+                                        AvoRepository.nuvioEngine().getScraperHealthSummary()
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(Color.White.copy(alpha = 0.05f))
+                                            .border(
+                                                1.dp,
+                                                if (scraperHealth.quarantinedCount > 0) Color(0x55F59E0B) else hairlineColor,
+                                                RoundedCornerShape(14.dp)
+                                            )
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    "Auto-Quarantine Health",
+                                                    color = Color.White,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    "${scraperHealth.totalTracked} tracked · ${scraperHealth.healthyCount} healthy · ${scraperHealth.quarantinedCount} quarantined",
+                                                    color = Color.White.copy(alpha = 0.58f),
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(
+                                                        if (scraperHealth.quarantinedCount > 0) Color(0x2CF59E0B)
+                                                        else Color.White.copy(alpha = 0.10f)
+                                                    )
+                                                    .border(
+                                                        1.dp,
+                                                        if (scraperHealth.quarantinedCount > 0) Color(0x88F59E0B)
+                                                        else Color.White.copy(alpha = 0.22f),
+                                                        RoundedCornerShape(10.dp)
+                                                    )
+                                                    .then(
+                                                        rememberSpringTapModifier(
+                                                            onClick = {
+                                                                val cleared = AvoRepository.nuvioEngine().resetAllQuarantines()
+                                                                scraperHealthTick++
+                                                                Toast.makeText(
+                                                                    context,
+                                                                    if (cleared > 0) "Reset $cleared quarantined scraper${if (cleared == 1) "" else "s"}"
+                                                                    else "All scrapers are already active",
+                                                                    Toast.LENGTH_SHORT
+                                                                ).show()
+                                                            },
+                                                            scaleDown = 0.94f
+                                                        )
+                                                    )
+                                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Outlined.Replay,
+                                                    null,
+                                                    tint = if (scraperHealth.quarantinedCount > 0) Color(0xFFFCD34D) else Color.White.copy(alpha = 0.85f),
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Text(
+                                                    "Reset Quarantine",
+                                                    color = if (scraperHealth.quarantinedCount > 0) Color(0xFFFCD34D) else Color.White.copy(alpha = 0.85f),
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                        if (scraperHealth.topQuarantined.isNotEmpty()) {
+                                            FlowRow(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                scraperHealth.topQuarantined.forEach { entry ->
+                                                    Text(
+                                                        text = "${entry.id} · ${entry.remainingMinutes}m",
+                                                        color = Color(0xFFFCA5A5),
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .background(Color(0x22EF4444))
+                                                            .border(1.dp, Color(0x44F87171), RoundedCornerShape(8.dp))
+                                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -2429,7 +2530,7 @@ fun SettingsScreen(
                                 ) {
                                     Text("Install Custom Repo / Addon", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        listOf(ProviderKind.STREMIO to "Stremio", ProviderKind.NUVIO to "Nuvio", ProviderKind.CLOUDSTREAM to "CloudStream").forEach { (k, lbl) ->
+                                        listOf(ProviderKind.STREMIO to "Stremio", ProviderKind.NUVIO to "Nuvio").forEach { (k, lbl) ->
                                             val active = customKind == k
                                             Box(
                                                 modifier = Modifier
@@ -2452,7 +2553,7 @@ fun SettingsScreen(
                                     Box(
                                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(controlBgColor).border(1.dp, hairlineColor, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 10.dp)
                                     ) {
-                                        if (customUrlInput.isEmpty()) Text(if (customKind == ProviderKind.CLOUDSTREAM) "Repo URL (https://.../repo.json)" else "Manifest URL (https://.../manifest.json)", color = Color.White.copy(alpha = 0.38f), fontSize = 12.5.sp)
+                                        if (customUrlInput.isEmpty()) Text("Manifest URL (https://.../manifest.json)", color = Color.White.copy(alpha = 0.38f), fontSize = 12.5.sp)
                                         BasicTextField(value = customUrlInput, onValueChange = { customUrlInput = it }, singleLine = true, cursorBrush = SolidColor(accent), textStyle = TextStyle(color = Color.White, fontSize = 12.5.sp), modifier = Modifier.fillMaxWidth())
                                     }
                                     Row(
@@ -2483,7 +2584,6 @@ fun SettingsScreen(
                                     listOf(
                                         "All" to allProviders.size,
                                         "Nuvio" to DefaultProviders.NUVIO_REPOS.size,
-                                        "CloudStream" to DefaultProviders.CLOUDSTREAM_REPOS.size,
                                         "Stremio" to DefaultProviders.STREMIO_ADDONS.size,
                                         "Hindi & Bengali" to allProviders.count { it.category.equals("Hindi & Regional", true) || it.category.equals("Hindi & Bengali", true) },
                                         "Anime" to allProviders.count { it.category.equals("Anime", true) },
@@ -2531,7 +2631,7 @@ fun SettingsScreen(
                                     Text("Custom Installed Providers (${filteredCustom.size})", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 18.dp))
                                 }
                                 items(filteredCustom.distinctBy { it.id }, key = { it.id }) { p ->
-                                    val expandable = p.kind == ProviderKind.NUVIO || p.kind == ProviderKind.CLOUDSTREAM
+                                    val expandable = p.kind == ProviderKind.NUVIO
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         ProviderCard(
                                             provider = p,
@@ -2573,24 +2673,6 @@ fun SettingsScreen(
                                     )
                                 }
                             }
-                            if (filteredCloudStream.isNotEmpty()) {
-                                item(key = "csGroupLabel") {
-                                    val csPluginsTotal = filteredCloudStream.sumOf { maxOf(1, it.pluginCount) }
-                                    Text("CloudStream Hindi, Bengali & Anime Repos (${filteredCloudStream.size} repos · $csPluginsTotal plugins)", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 18.dp))
-                                }
-                                items(filteredCloudStream.distinctBy { it.id }, key = { it.id }) { p ->
-                                    ProviderCard(
-                                        provider = p,
-                                        enabled = !disabledProviderIds.contains(p.id),
-                                        health = providerHealth[p.id],
-                                        isExpanded = expandedRepoIds[p.id] == true,
-                                        isLoadingPlugins = loadingRepoIds[p.id] == true,
-                                        plugins = repoPluginsMap[p.id].orEmpty(),
-                                        onToggleExpand = { toggleExpandRepo(p) },
-                                        onToggle = { enabled -> onToggleProvider(p.id, enabled) }
-                                    )
-                                }
-                            }
                             if (filteredStremio.isNotEmpty()) {
                                 item(key = "stGroupLabel") {
                                     Text("Stremio, Direct, Anime & Live Addons (${filteredStremio.size})", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 18.dp))
@@ -2604,7 +2686,7 @@ fun SettingsScreen(
                                     )
                                 }
                             }
-                            if (filteredCustom.isEmpty() && filteredNuvio.isEmpty() && filteredCloudStream.isEmpty() && filteredStremio.isEmpty()) {
+                            if (filteredCustom.isEmpty() && filteredNuvio.isEmpty() && filteredStremio.isEmpty()) {
                                 item(key = "emptyProv") {
                                     Text("No providers match your current search or filter.", color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
                                 }

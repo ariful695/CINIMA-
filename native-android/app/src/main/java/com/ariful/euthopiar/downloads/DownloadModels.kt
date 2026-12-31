@@ -111,7 +111,10 @@ data class DownloadMediaMeta(
     val seasonNumber: Int? = null,
     val episodeNumber: Int? = null,
     val episodeTitle: String? = null,
-    val quality: String = ""
+    val quality: String = "",
+    val subtitleUrl: String? = null,
+    val subtitleLanguage: String = "en",
+    val subtitleLabel: String = "Auto Sync"
 )
 
 data class DownloadFallbackSource(
