@@ -7071,8 +7071,18 @@ class NativePlayerActivity : AppCompatActivity() {
             return
         }
         uiIsBuffering = true
-        val probeTargets = candidates.take(10)
-        val probeTail = candidates.drop(10)
+        val healthyFirstCandidates = candidates.filterNot {
+            com.ariful.euthopiar.engine.StreamAcceleratorEngine.isHostCoolingDown(it.first)
+        }
+        val orderedForProbe = if (healthyFirstCandidates.isNotEmpty()) {
+            healthyFirstCandidates + candidates.filter {
+                com.ariful.euthopiar.engine.StreamAcceleratorEngine.isHostCoolingDown(it.first)
+            }
+        } else {
+            candidates
+        }
+        val probeTargets = orderedForProbe.take(10)
+        val probeTail = orderedForProbe.drop(10)
         val fastProbeClient = PlayerPlaybackNetworking.probeHttpClient.newBuilder()
             .connectTimeout(1_300, TimeUnit.MILLISECONDS)
             .readTimeout(1_500, TimeUnit.MILLISECONDS)
@@ -7309,9 +7319,9 @@ class NativePlayerActivity : AppCompatActivity() {
             val drm = activeDrmConfig()
             val clearKeyKids = drm?.clearKeys?.keys?.toList().orEmpty()
             val hasClearKeyDrm = drm != null && !drm.type.equals("widevine", true) && !drm.type.equals("playready", true)
-            val defaultSafeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(safeHeaders)
+            val defaultSafeHeaders = PlayerPlaybackNetworking.sanitizeOutboundHeaders(safeHeaders).toMap()
             okHttpSourceFactory?.setDefaultRequestProperties(defaultSafeHeaders)
-            disguisedHlsFactory?.updateActiveSource(effectiveUrl, safeHeaders, clearKeyKids, hasClearKeyDrm = hasClearKeyDrm)
+            disguisedHlsFactory?.updateActiveSource(effectiveUrl, defaultSafeHeaders, clearKeyKids.toList(), hasClearKeyDrm = hasClearKeyDrm)
             activeServerStartedAt = System.currentTimeMillis()
 
             val mediaItem = buildMediaItem(effectiveUrl, forcedMimeOverride)

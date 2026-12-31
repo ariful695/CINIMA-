@@ -225,8 +225,8 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         private val sharedDispatcher: okhttp3.Dispatcher by lazy {
             okhttp3.Dispatcher().apply {
-                maxRequests = 64
-                maxRequestsPerHost = 16
+                maxRequests = 96
+                maxRequestsPerHost = 20
             }
         }
 
@@ -427,27 +427,6 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val engine = nuvioEngine()
                 engine.checkAndUpdateAllReposAsync(enabledNuvioUrls(), force = force)
                 engine.startAutoUpdateLoop { enabledNuvioUrls() }
-
-                runCatching {
-                    val disabled = prefs.getDisabledProviderIds()
-                    val customCs = prefs.getCustomProviders().filter { it.kind == ProviderKind.CLOUDSTREAM }
-                    val enabledCs = (DefaultProviders.CLOUDSTREAM_REPOS + customCs)
-                        .filter { !disabled.contains(it.id) }
-                    val repoInstance = AvoRepository(prefs)
-                    val gate = Semaphore(3)
-                    enabledCs.map { repo ->
-                        async {
-                            if (!force && com.ariful.euthopiar.player.StreamingPlaybackCacheManager.isActivePlaybackStreaming) {
-                                return@async
-                            }
-                            gate.withPermit {
-                                runCatching {
-                                    repoInstance.fetchCloudStreamPluginsForRepo(repo, forceRefresh = force)
-                                }
-                            }
-                        }
-                    }.awaitAll()
-                }
             }
         }
 
@@ -3143,7 +3122,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         }
 
-        val cacheTtlMs = if (isCncVerse) 30 * 60 * 1000L else STREMIO_CACHE_TTL_MS
+        val cacheTtlMs = if (isCncVerse) 45 * 60 * 1000L else STREMIO_CACHE_TTL_MS
         val proxyTimeoutSec = when {
             isPlavio -> 8L
             isCncVerse -> 7L
@@ -3184,8 +3163,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                             val tsNow = System.currentTimeMillis()
                             if (tsNow >= cncVerseCooldownUntilMs) {
                                 val sinceLast = tsNow - cncVerseLastCallAtMs
-                                if (sinceLast in 0L..549L) {
-                                    kotlinx.coroutines.delay(550L - sinceLast)
+                                if (sinceLast in 0L..349L) {
+                                    kotlinx.coroutines.delay(350L - sinceLast)
                                 }
                                 cncVerseLastCallAtMs = System.currentTimeMillis()
                                 val dirRes = getTextWithStatus(endpointUrl, directTimeoutSec)
@@ -4243,26 +4222,6 @@ class AvoRepository(private val prefs: AppPreferences) {
         val generalUrls = allNuvio.drop(priorityBatchSize).map { it.manifestUrl }
         val allNuvioUrls = allNuvio.map { it.manifestUrl }
 
-        val enabledCloudStream = (DefaultProviders.CLOUDSTREAM_REPOS + customProviders.filter { it.kind == ProviderKind.CLOUDSTREAM })
-            .filter { !disabledIds.contains(it.id) }
-            .sortedBy { repo ->
-                if (!isAnimeMedia) {
-                    when {
-                        repo.id.contains("cncverse", true) -> 0
-                        repo.id.contains("netmirror", true) -> 1
-                        repo.id.contains("plaviohd", true) -> 2
-                        else -> 3
-                    }
-                } else when {
-                    repo.id.contains("raghav", true) -> 0
-                    repo.id.contains("allforu", true) -> 1
-                    repo.id.contains("desi", true) -> 2
-                    repo.id.contains("plaviohd", true) -> 3
-                    repo.id.contains("phisher", true) -> 4
-                    else -> 5
-                }
-            }
-
         val claimedNuvioScripts = ConcurrentHashMap.newKeySet<String>()
         val localNuvioEngine = nuvioEngine()
 
@@ -4409,10 +4368,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                             val imdbD = async {
                                 item.imdbId?.takeIf { it.startsWith("tt", true) }
                                     ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
-                                    ?: withTimeoutOrNull(600L) { imdbJob.await() }
+                                    ?: withTimeoutOrNull(1_200L) { imdbJob.await() }
                             }
                             val kitsuD = async {
-                                if (isAnimeMedia) withTimeoutOrNull(450L) { kitsuJob?.await() } else null
+                                if (isAnimeMedia) withTimeoutOrNull(850L) { kitsuJob?.await() } else null
                             }
                             imdbD.await() to kitsuD.await()
                         }
@@ -4445,10 +4404,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 val imdbD = async {
                                     item.imdbId?.takeIf { it.startsWith("tt", true) }
                                         ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
-                                        ?: withTimeoutOrNull(600L) { imdbJob.await() }
+                                        ?: withTimeoutOrNull(1_200L) { imdbJob.await() }
                                 }
                                 val kitsuD = async {
-                                    if (isAnimeMedia) withTimeoutOrNull(450L) { kitsuJob?.await() } else null
+                                    if (isAnimeMedia) withTimeoutOrNull(850L) { kitsuJob?.await() } else null
                                 }
                                 imdbD.await() to kitsuD.await()
                             }
@@ -4510,12 +4469,12 @@ class AvoRepository(private val prefs: AppPreferences) {
             val quickNuvioImdbDeferred = async {
                 item.imdbId?.takeIf { it.startsWith("tt", true) }
                     ?: sharedImdbCache[targetAltTitlesKey]
-                    ?: withTimeoutOrNull(900L) { imdbJob.await() }.orEmpty()
+                    ?: withTimeoutOrNull(1_400L) { imdbJob.await() }.orEmpty()
             }
             val quickNuvioKitsuDeferred = async {
                 if (isAnimeMedia) {
                     sharedKitsuCache[targetAltTitlesKey]
-                        ?: withTimeoutOrNull(650L) { kitsuJob?.await() }.orEmpty()
+                        ?: withTimeoutOrNull(950L) { kitsuJob?.await() }.orEmpty()
                 } else {
                     ""
                 }
@@ -4561,13 +4520,13 @@ class AvoRepository(private val prefs: AppPreferences) {
                 instantDone.complete(Unit)
             }
 
-            // Wave 1A: Fast-Lane inbuilt QuickJS Nuvio (priority Hindi/Anime/Euthopiar repos) yields briefly so instant scrapers dispatch first
+            // Wave 1A: Fast-Lane inbuilt QuickJS Nuvio (priority Hindi/Anime/Euthopiar repos) waits briefly so instant scrapers get clean sockets
             if (hindiPriorityUrls.isNotEmpty()) {
                 launch {
                     try {
-                        withTimeoutOrNull(40L) { instantDone.await() }
-                        val nuvioImdb = withTimeoutOrNull(900L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
-                        val nuvioKitsu = (if (isAnimeMedia) withTimeoutOrNull(300L) { kitsuJob?.await() } else null) ?: quickNuvioKitsuDeferred.await()
+                        withTimeoutOrNull(1_200L) { instantDone.await() }
+                        val nuvioImdb = withTimeoutOrNull(1_800L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
+                        val nuvioKitsu = (if (isAnimeMedia) withTimeoutOrNull(600L) { kitsuJob?.await() } else null) ?: quickNuvioKitsuDeferred.await()
                         val nuvioAlts = sharedAnimeAltTitlesCache[targetAltTitlesKey].orEmpty()
                         localNuvioEngine.resolveStreams(
                             manifestUrls = hindiPriorityUrls,
@@ -4602,13 +4561,14 @@ class AvoRepository(private val prefs: AppPreferences) {
                 fastDone.complete(Unit)
             }
 
-            // Wave 1B: Remaining Fast-Lane inbuilt QuickJS Nuvio repos starts right behind Wave 1A
+            // Wave 1B: Remaining Fast-Lane inbuilt QuickJS Nuvio repos starts staggered behind Wave 1A
             if (generalUrls.isNotEmpty()) {
                 launch {
                     try {
-                        withTimeoutOrNull(80L) { instantDone.await() }
-                        val nuvioImdb = withTimeoutOrNull(900L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
-                        val nuvioKitsu = (if (isAnimeMedia) withTimeoutOrNull(300L) { kitsuJob?.await() } else null) ?: quickNuvioKitsuDeferred.await()
+                        withTimeoutOrNull(1_500L) { instantDone.await() }
+                        kotlinx.coroutines.delay(250L)
+                        val nuvioImdb = withTimeoutOrNull(1_800L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
+                        val nuvioKitsu = (if (isAnimeMedia) withTimeoutOrNull(600L) { kitsuJob?.await() } else null) ?: quickNuvioKitsuDeferred.await()
                         val nuvioAlts = sharedAnimeAltTitlesCache[targetAltTitlesKey].orEmpty()
                         localNuvioEngine.resolveStreams(
                             manifestUrls = generalUrls,
@@ -4639,39 +4599,14 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // Wave CS: On-device CloudStream repo plugin metadata mapping (zero backend)
-            if (enabledCloudStream.isNotEmpty()) {
-                launch {
-                    try {
-                        withTimeoutOrNull(100L) { fastDone.await() }
-                        val csGate = Semaphore(6)
-                        val reposWithPlugins = enabledCloudStream.map { repo ->
-                            async {
-                                csGate.withPermit {
-                                    runCatching { repo to fetchCloudStreamPluginsForRepo(repo) }.getOrNull()
-                                }
-                            }
-                        }.awaitAll().filterNotNull()
-                        val baseSnapshot = mutex.withLock { accumulatedSources.toList() }
-                        val mapped = mapCloudStreamReposToCandidates(reposWithPlugins, baseSnapshot, item.mediaType, isAnimeMedia)
-                        if (mapped.isNotEmpty()) {
-                            emitBatch(mapped, emptyList())
-                        }
-                    } catch (c: kotlinx.coroutines.CancellationException) {
-                        throw c
-                    } catch (_: Throwable) {
-                    }
-                }
-            }
-
             // Wave 2: Deep / Multi-hop inbuilt QuickJS Nuvio scrapers (runs after priority instant/fast settle so they never starve instant Euthopiar/Anime scrapers)
             if (allNuvioUrls.isNotEmpty()) {
                 launch {
                     try {
-                        withTimeoutOrNull(180L) { instantDone.await() }
-                        withTimeoutOrNull(120L) { fastDone.await() }
-                        val nuvioImdb = withTimeoutOrNull(1_100L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
-                        val nuvioKitsu = (if (isAnimeMedia) withTimeoutOrNull(450L) { kitsuJob?.await() } else null) ?: quickNuvioKitsuDeferred.await()
+                        withTimeoutOrNull(1_800L) { instantDone.await() }
+                        withTimeoutOrNull(1_200L) { fastDone.await() }
+                        val nuvioImdb = withTimeoutOrNull(2_000L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
+                        val nuvioKitsu = (if (isAnimeMedia) withTimeoutOrNull(650L) { kitsuJob?.await() } else null) ?: quickNuvioKitsuDeferred.await()
                         val nuvioAlts = sharedAnimeAltTitlesCache[targetAltTitlesKey].orEmpty()
                         localNuvioEngine.resolveStreams(
                             manifestUrls = allNuvioUrls,

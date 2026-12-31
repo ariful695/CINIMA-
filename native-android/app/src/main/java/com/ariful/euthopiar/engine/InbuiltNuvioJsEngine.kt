@@ -214,11 +214,12 @@ class InbuiltNuvioJsEngine(
     // JS_POLYFILL_BOOTSTRAP, compiled plugin AST, and plugin-internal caches (seed/cookie/domain) warm across runs.
     // Scaled down on 32-bit/low-RAM phones to keep native JS heap allocation well under the 32-bit VAS ceiling.
     private val vmThreadSeq = AtomicInteger(1)
-    private val vmPoolSize = if (is32BitProcess) 8 else 16
-    private val warmVmIdleTtlMs = 6L * 60L * 1000L
-    private fun effectiveMaxWarmVmsPerSlot(): Int = if (isLowMemoryDevice) 3 else 5
+    private val vmPoolSize = if (is32BitProcess) 6 else 10
+    private val warmVmIdleTtlMs = 4L * 60L * 1000L
+    private fun effectiveMaxWarmVmsPerSlot(): Int = if (isLowMemoryDevice) 2 else 3
     private val slotPermits = Semaphore(vmPoolSize)
     private val vmSlots = Array(vmPoolSize) { idx -> VmSlot(idx) }
+    private val vmPoolLock = Any()
 
     private fun newSingleVmDispatcher(): ExecutorCoroutineDispatcher =
         Executors.newSingleThreadExecutor { r ->
@@ -230,29 +231,28 @@ class InbuiltNuvioJsEngine(
 
     private suspend fun borrowVmSlot(scriptKey: String): VmSlot {
         slotPermits.acquire()
-        try {
+        synchronized(vmPoolLock) {
             val preferredIdx = (scriptKey.hashCode() and 0x7fffffff) % vmPoolSize
-            while (true) {
-                val pref = vmSlots[preferredIdx]
-                if (pref.busy.compareAndSet(false, true)) return pref
-                for (slot in vmSlots) {
-                    if (scriptKey in slot.loadedScripts && slot.busy.compareAndSet(false, true)) {
-                        return slot
-                    }
+            val pref = vmSlots[preferredIdx]
+            if (pref.busy.compareAndSet(false, true)) return pref
+            for (slot in vmSlots) {
+                if (scriptKey in slot.loadedScripts && slot.busy.compareAndSet(false, true)) {
+                    return slot
                 }
-                for (slot in vmSlots) {
-                    if (slot.busy.compareAndSet(false, true)) return slot
-                }
-                kotlinx.coroutines.yield()
             }
-        } catch (t: Throwable) {
-            slotPermits.release()
-            throw t
+            for (slot in vmSlots) {
+                if (slot.busy.compareAndSet(false, true)) return slot
+            }
         }
+        // Should be unreachable because slotPermits == vmPoolSize, release defensively if invariant breaks
+        slotPermits.release()
+        throw IllegalStateException("No free QuickJS VM slot available despite holding permit")
     }
 
     private fun releaseVmSlot(slot: VmSlot) {
-        slot.busy.set(false)
+        synchronized(vmPoolLock) {
+            slot.busy.set(false)
+        }
         slotPermits.release()
     }
 
@@ -353,12 +353,12 @@ class InbuiltNuvioJsEngine(
         return nextFails
     }
 
-    // Dedicated per-lane concurrency gates sized for maximum throughput without VM starvation
-    private val scriptFetchGate = Semaphore(28)
-    private val instantRunGate = Semaphore(18)
-    private val fastRunGate = Semaphore(14)
-    private val deepRunGate = Semaphore(10)
-    private val globalManifestGate = Semaphore(18)
+    // Dedicated per-lane concurrency gates aligned tightly with vmPoolSize to avoid stalled waiters and socket starvation
+    private val scriptFetchGate = Semaphore(16)
+    private val instantRunGate = Semaphore(if (is32BitProcess) 5 else 8)
+    private val fastRunGate = Semaphore(if (is32BitProcess) 4 else 6)
+    private val deepRunGate = Semaphore(if (is32BitProcess) 3 else 4)
+    private val globalManifestGate = Semaphore(12)
 
     private val manifestCache = ConcurrentHashMap<String, CachedEntry<ManifestPayload>>()
     private val manifestInFlight = ConcurrentHashMap<String, CompletableDeferred<ManifestPayload?>>()
@@ -914,15 +914,14 @@ class InbuiltNuvioJsEngine(
             )
         )
 
-        // Allow up to 4 forks per scraper family (5 for anime) because different repos target different live mirror domains,
-        // and don't let failing/cooled-down forks consume family quota needed by working repos (e.g. tapframe/4khdhub).
+        // Cap duplicate forks per scraper family to 2 (3 for anime) so duplicate repos don't hammer the same upstream domain or trigger 403/429
         val familyCounts = HashMap<String, Int>(64)
         val ordered = mutableListOf<ScraperMeta>()
         val nowMs = System.currentTimeMillis()
         for (s in preRanked) {
             val fam = normalizeScraperFamily(s.id)
             val prevCount = familyCounts[fam] ?: 0
-            val cap = if (isAnime && animeScraperKeywords.containsMatchIn("${s.id} ${s.name}")) 5 else 4
+            val cap = if (isAnime && animeScraperKeywords.containsMatchIn("${s.id} ${s.name}")) 3 else 2
             if (prevCount >= cap) continue
             val scriptKey = "${s.baseUrl}/${s.filename}".lowercase(Locale.US)
             if (claimedScriptKeys != null && !claimedScriptKeys.add(scriptKey)) continue
@@ -935,12 +934,12 @@ class InbuiltNuvioJsEngine(
         }
 
         val maxBatch = when {
-            isAnime && lane == "instant" -> 64
-            isAnime && lane == "fast" -> 64
-            isAnime -> 64
-            lane == "instant" -> 60
-            lane == "fast" -> 64
-            else -> 64
+            isAnime && lane == "instant" -> 44
+            isAnime && lane == "fast" -> 44
+            isAnime -> 36
+            lane == "instant" -> 36
+            lane == "fast" -> 40
+            else -> 32
         }
         val toRun = ordered.take(maxBatch)
         if (toRun.isEmpty()) {
@@ -948,14 +947,14 @@ class InbuiltNuvioJsEngine(
         }
 
         val execTimeoutMs = when (lane) {
-            "instant" -> 12_500L
-            "fast" -> 12_500L
-            else -> 14_500L
+            "instant" -> 8_500L
+            "fast" -> 9_500L
+            else -> 11_000L
         }
         val graceMs = when (lane) {
-            "instant" -> 5_500L
-            "fast" -> 5_200L
-            else -> 6_000L
+            "instant" -> 3_200L
+            "fast" -> 3_500L
+            else -> 4_000L
         }
         val laneGate = when (lane) {
             "instant" -> instantRunGate
@@ -1158,11 +1157,11 @@ class InbuiltNuvioJsEngine(
             recordScraperSuccess(statKey, elapsedMs)
             rawResultCache[cacheKey] = CachedEntry(now, rawJson)
             if (rawResultCache.size > 120) {
-                val iter = rawResultCache.keys.iterator()
-                if (iter.hasNext()) {
-                    iter.next()
-                    iter.remove()
-                }
+                val toEvict = rawResultCache.entries
+                    .sortedBy { it.value.fetchedAtMs }
+                    .take(24)
+                    .map { it.key }
+                toEvict.forEach { rawResultCache.remove(it) }
             }
             cooldownCache.remove(cooldownKey)
         }
@@ -1655,19 +1654,21 @@ class InbuiltNuvioJsEngine(
                         })()
                     """.trimIndent()
 
+                    var evalFailed = false
                     val result = runCatching { activeVm.quickJs.evaluate<String?>(invokeJs) }.getOrElse { err ->
                         if (err is CancellationException) throw err
+                        evalFailed = true
                         null
                     } ?: "[]"
 
-                    // Guard against search scrapers falling back blindly to rows[0]
+                    // Guard against search scrapers falling back blindly to rows[0] without killing healthy warm VMs
                     val blindFallback = synchronized(state.logs) {
                         state.logs.any { line ->
                             Regex("\\b(using first result|fallback to first|using default result)\\b", RegexOption.IGNORE_CASE)
                                 .containsMatchIn(line)
                         }
                     }
-                    keepWarm = !blindFallback
+                    keepWarm = !evalFailed
                     if (blindFallback) "[]" else result
                 } finally {
                     state.isDisposed.set(true)
@@ -1771,7 +1772,7 @@ class InbuiltNuvioJsEngine(
                             respHeaders.put(lower, value)
                         }
                         if (resp.code in setOf(502, 503, 521, 522, 523, 525, 526, 530) && reqHost.isNotBlank()) {
-                            deadFetchHostUntilMs[reqHost] = System.currentTimeMillis() + 3L * 60L * 1000L
+                            deadFetchHostUntilMs[reqHost] = System.currentTimeMillis() + 8L * 60L * 1000L
                         } else if (resp.code == 404 && !hasRangeProbe && method == "GET") {
                             deadFetchUrlUntilMs[cleanFetchKey] = System.currentTimeMillis() + 5L * 60L * 1000L
                         }
@@ -1802,6 +1803,20 @@ class InbuiltNuvioJsEngine(
                                 }
                                 String(out.toByteArray(), StandardCharsets.UTF_8)
                             }.getOrDefault("")
+                        }
+                        if (resp.code == 403 && reqHost.isNotBlank() && contentType.contains("text/html")) {
+                            val bLow = bodyStr.take(8_192).lowercase(Locale.US)
+                            val isCloudflareBlock = bLow.contains("cf-browser-verification") ||
+                                bLow.contains("just a moment") ||
+                                bLow.contains("attention required") ||
+                                bLow.contains("_cf_chl_opt") ||
+                                bLow.contains("cf-chl") ||
+                                bLow.contains("turnstile") ||
+                                bLow.contains("error code: 1020") ||
+                                bLow.contains("error code: 1010")
+                            if (isCloudflareBlock) {
+                                deadFetchHostUntilMs[reqHost] = System.currentTimeMillis() + 10L * 60L * 1000L
+                            }
                         }
                         return@withContext JSONObject().apply {
                             put("ok", resp.isSuccessful)

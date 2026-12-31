@@ -139,9 +139,9 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
     val probeIndices = sources.mapIndexedNotNull { idx, source ->
         val clean = source.url.trim()
         if (!isP2pSource(source) && (clean.startsWith("https://", true) || clean.startsWith("http://", true))) idx else null
-    }.take(10).toSet()
+    }.take(12).toSet()
 
-    val gate = Semaphore(4)
+    val gate = Semaphore(6)
     sources.mapIndexed { idx, source ->
         async {
             if (!probeIndices.contains(idx)) {
@@ -159,7 +159,7 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
                         val requestBuilder = Request.Builder()
                             .url(cleanUrl)
                             .get()
-                            .header("Range", "bytes=0-65535")
+                            .header("Range", "bytes=0-16383")
                             .tag(ProbeTiming::class.java, timing)
                         safeHeaders.forEach { (key, value) -> requestBuilder.header(key, value) }
 
@@ -203,8 +203,8 @@ private suspend fun benchmarkServerSources(sources: List<StreamSource>): List<St
                             response.body?.byteStream()?.use { input ->
                                 val buffer = ByteArray(16 * 1024)
                                 var firstChunkChecked = false
-                                while (bytesRead < 64L * 1024L) {
-                                    val remaining = (64L * 1024L - bytesRead).coerceAtMost(buffer.size.toLong()).toInt()
+                                while (bytesRead < 16L * 1024L) {
+                                    val remaining = (16L * 1024L - bytesRead).coerceAtMost(buffer.size.toLong()).toInt()
                                     val count = input.read(buffer, 0, remaining)
                                     if (count <= 0) break
                                     if (!firstChunkChecked) {
@@ -1134,8 +1134,8 @@ fun ServerPickerSheet(
                         val isFirst = !firstBatchPublished.get()
                         if (!isFirst) {
                             val sinceLast = System.currentTimeMillis() - lastFlushAt
-                            if (sinceLast < 110L) {
-                                kotlinx.coroutines.delay(110L - sinceLast)
+                            if (sinceLast < 180L) {
+                                kotlinx.coroutines.delay(180L - sinceLast)
                             }
                             while (sortFlushSignal.tryReceive().isSuccess) {
                                 // Drain coalesced notifications so heavy sort runs once per window
@@ -1153,16 +1153,17 @@ fun ServerPickerSheet(
                                 selectedSourceKey = serverSelectionKey(sorted.first())
                             }
                         }
-                        triggerTopMultiPartWarmup(
-                            sorted.filter { it.isReachable == true }.ifEmpty { sorted },
-                            maxTargets = 2
-                        )
+                        // Defer multi-MB prewarming while scrapers are actively fetching unless a fast direct server is already verified live
+                        val verifiedLive = sorted.filter { it.isReachable == true && isFastDirectShowcaseSource(it) }
+                        if (verifiedLive.isNotEmpty()) {
+                            triggerTopMultiPartWarmup(verifiedLive, maxTargets = 1)
+                        }
                         val toProbeNow = sorted.filter {
                             it.url.startsWith("http", true) &&
                                 !it.url.startsWith("stremio-lazy://", true) &&
                                 it.isReachable == null &&
                                 probedOrInFlight.add(it.url.trim())
-                        }.take(10)
+                        }.take(12)
                         if (toProbeNow.isNotEmpty()) {
                             launch(Dispatchers.IO) {
                                 withContext(Dispatchers.Main) { isBenchmarking = true }
@@ -1210,11 +1211,13 @@ fun ServerPickerSheet(
                 !it.url.startsWith("stremio-lazy://", true) &&
                 it.isReachable == null &&
                 probedOrInFlight.add(it.url.trim())
-        }.take(10)
+        }.take(24)
         if (remainingUnprobed.isNotEmpty()) {
             isBenchmarking = true
-            val probed = benchmarkServerSources(remainingUnprobed)
-            probed.forEach { p -> probedByUrl[p.url.trim()] = p }
+            remainingUnprobed.chunked(12).forEach { chunk ->
+                val probed = benchmarkServerSources(chunk)
+                probed.forEach { p -> probedByUrl[p.url.trim()] = p }
+            }
             isBenchmarking = false
         }
         val finalRaw = latestRawRef.get().ifEmpty { sources }
@@ -1233,17 +1236,22 @@ fun ServerPickerSheet(
         }
     }
 
-    val languageCounts = remember(sources) {
+    val sourceLanguageTags = remember(sources) {
+        sources.associate { src ->
+            serverSelectionKey(src) to websiteLanguageTags(src.audioLanguage + " " + src.label)
+        }
+    }
+    val languageCounts = remember(sources, sourceLanguageTags) {
         val counts = linkedMapOf<String, Int>()
         val tags = listOf("Hindi", "Bengali", "English", "Dual Audio")
         tags.forEach { tag ->
             val count = sources.count { source ->
+                val lTags = sourceLanguageTags[serverSelectionKey(source)].orEmpty()
                 if (tag == "Dual Audio") {
                     (source.audioLanguage.contains("dual", true) || source.audioLanguage.contains("/", true) || source.label.contains("dual", true)) &&
-                        (websiteLanguageTags(source.audioLanguage + " " + source.label).contains("Hindi") ||
-                            websiteLanguageTags(source.audioLanguage + " " + source.label).contains("Bengali"))
+                        ("Hindi" in lTags || "Bengali" in lTags)
                 } else {
-                    websiteLanguageTags(source.audioLanguage + " " + source.label).contains(tag)
+                    tag in lTags
                 }
             }
             if (count > 0) counts[tag] = count
@@ -1253,15 +1261,15 @@ fun ServerPickerSheet(
     val deadOrBrokenCount = remember(sources) {
         sources.count { src -> src.isReachable == false }
     }
-    val filteredSources = remember(sources, selectedLanguage, activeTypeFilter, activeQualityFilter, preferredQuality, hideDeadServers) {
+    val filteredSources = remember(sources, sourceLanguageTags, selectedLanguage, activeTypeFilter, activeQualityFilter, preferredQuality, hideDeadServers) {
         val matchingCriteria = sources.filter { src ->
             if (isP2pSource(src)) return@filter false
+            val lTags = sourceLanguageTags[serverSelectionKey(src)].orEmpty()
             val langOk = when (selectedLanguage) {
                 "All" -> true
                 "Dual Audio" -> (src.audioLanguage.contains("dual", true) || src.audioLanguage.contains("/", true) || src.label.contains("dual", true)) &&
-                    (websiteLanguageTags(src.audioLanguage + " " + src.label).contains("Hindi") ||
-                        websiteLanguageTags(src.audioLanguage + " " + src.label).contains("Bengali"))
-                else -> websiteLanguageTags(src.audioLanguage + " " + src.label).contains(selectedLanguage)
+                    ("Hindi" in lTags || "Bengali" in lTags)
+                else -> selectedLanguage in lTags
             }
             val type = websiteSourceType(src)
             val typeOk = when (activeTypeFilter) {
@@ -1488,7 +1496,7 @@ fun ServerPickerSheet(
                             )
                         }
                     }
-                    items(listOf("Fast Direct", "Nuvio", "Stremio", "CloudStream"), key = { "type-$it" }) { typeFilter ->
+                    items(listOf("Fast Direct", "Nuvio", "Stremio"), key = { "type-$it" }) { typeFilter ->
                         val active = activeTypeFilter == typeFilter
                         PickerFilterChip(
                             label = typeFilter,

@@ -54,7 +54,8 @@ object StreamAcceleratorEngine {
     private const val PREWARM_DEDUP_MS = 45_000L
     private const val HEAD_PREWARM_BYTES = 512 * 1024 // 512KB fast container header warm
     private const val TAIL_PREWARM_BYTES = 512 * 1024 // 512KB moov-atom tail warm for non-faststart MP4
-    private const val MEMORY_HEAD_CACHE_BYTES = 24 * 1024 * 1024 // 24MB bounded RAM cache
+    private val MEMORY_HEAD_CACHE_BYTES =
+        if (android.os.Build.SUPPORTED_64_BIT_ABIS.isEmpty()) 12 * 1024 * 1024 else 16 * 1024 * 1024 // bounded RAM cache
 
     @Volatile
     private var appContext: Context? = null
@@ -73,7 +74,7 @@ object StreamAcceleratorEngine {
         override fun sizeOf(key: String, value: ByteArray): Int = value.size.coerceAtLeast(1)
     }
 
-    private val workerPool = Executors.newFixedThreadPool(8) { r ->
+    private val workerPool = Executors.newFixedThreadPool(4) { r ->
         Thread(r, "StreamAccel").apply {
             isDaemon = true
             priority = (Thread.NORM_PRIORITY - 1).coerceAtLeast(Thread.MIN_PRIORITY)
