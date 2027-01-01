@@ -2864,7 +2864,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                             val innerPath = inner.substringBefore("?").lowercase()
                             val isRemuxProxy = finalStreamUrl.contains("remux=1", ignoreCase = true)
                             val isDirectFriendlyCdn = Regex(
-                                "(?:pixeldrain\\.|googleusercontent\\.|r2\\.cloudflarestorage\\.|workers\\.dev|hscow\\.com|hakunaymatata\\.|sssrr\\.org|imgcdn\\.kim|freecdn4\\.top|fcxmb\\.com|fyvio\\.|flixcloud\\.|megacloud\\.|rabbitstream\\.|bakayaro\\.|satella\\.|anikage\\.|anikoto\\.|reanime\\.|anilight\\.|crystaldrift\\.|nexabloom\\.)",
+                                "(?:pixeldrain\\.|googleusercontent\\.|r2\\.cloudflarestorage\\.|workers\\.dev|hscow\\.com|sssrr\\.org|imgcdn\\.kim|freecdn4\\.top|fcxmb\\.com|fyvio\\.|flixcloud\\.|megacloud\\.|rabbitstream\\.|bakayaro\\.|satella\\.|anikage\\.|anikoto\\.|reanime\\.|anilight\\.|crystaldrift\\.|nexabloom\\.)",
                                 RegexOption.IGNORE_CASE
                             ).containsMatchIn(inner)
                             if (inner.startsWith("http", ignoreCase = true) &&
@@ -3054,9 +3054,6 @@ class AvoRepository(private val prefs: AppPreferences) {
             )
         }
 
-        val isStravoOrHyper = addon.id.equals("stremio-stravo", true) ||
-            addon.id.equals("stremio-hyper", true) ||
-            cleanBase.contains("stravo.site", true)
         val isTorrentsDb = addon.id.equals("stremio-torrentsdb", true) ||
             cleanBase.contains("torrentsdb.com", true)
         val isCncVerse = addon.id.equals("stremio-cncverse", true) || cleanBase.contains("cncverse", true)
@@ -3082,11 +3079,6 @@ class AvoRepository(private val prefs: AppPreferences) {
                         else -> all.filterNot { it.startsWith("kitsu:", true) }.take(1)
                     }
                 }
-                isStravoOrHyper -> {
-                    // Stravo returns 404 for tmdb: IDs; strongly prefer IMDb tt... when available
-                    val imdbOnly = all.filter { it.startsWith("tt", true) }
-                    if (imdbOnly.isNotEmpty()) imdbOnly.take(2) else all.take(2)
-                }
                 isTorrentsDb -> {
                     // TorrentsDB returns HTTP 500 on kitsu: IDs — restrict to IMDb tt... IDs
                     val imdbOnly = all.filter { it.startsWith("tt", true) }
@@ -3098,10 +3090,9 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         val isPlavioOrCnc = isPlavio || isCncVerse
         val directTimeoutSec = when {
-            isPlavio -> 6L
-            isCncVerse -> 5L
-            isStravoOrHyper -> 4L
-            else -> 5L
+            isPlavio -> 4L
+            isCncVerse -> 4L
+            else -> 4L
         }
         val hostLower = runCatching { Uri.parse(cleanBase).host?.lowercase().orEmpty() }.getOrDefault("")
         val isFastPriorityDirect = isPlavio || isCncVerse || addon.id in setOf(
@@ -3124,22 +3115,21 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         val cacheTtlMs = if (isCncVerse) 45 * 60 * 1000L else STREMIO_CACHE_TTL_MS
         val proxyTimeoutSec = when {
-            isPlavio -> 8L
-            isCncVerse -> 7L
-            else -> 6L
+            isPlavio -> 6L
+            isCncVerse -> 5L
+            else -> 5L
         }
         val raceTimeoutMs = when {
-            isPlavio -> 8_500L
-            isCncVerse -> 7_000L
-            isStravoOrHyper -> 5_500L
-            else -> 6_500L
+            isPlavio -> 6_000L
+            isCncVerse -> 5_500L
+            else -> 5_000L
         }
 
         suspend fun trySingleSegment(seg: String): String? = coroutineScope {
             if (!attemptedSegs.add(seg)) return@coroutineScope null
             val now = System.currentTimeMillis()
             // Kitsu anime IDs respond 2x-3.5x faster on /stream/anime/ across Torrentio/Meteor/TorrentClaw
-            val effectiveStremioType = if (seg.startsWith("kitsu:", ignoreCase = true) && !isPlavio && !isCncVerse && !isStravoOrHyper) {
+            val effectiveStremioType = if (seg.startsWith("kitsu:", ignoreCase = true) && !isPlavio && !isCncVerse) {
                 "anime"
             } else {
                 stremioType
@@ -3526,14 +3516,11 @@ class AvoRepository(private val prefs: AppPreferences) {
                         preferredAudioLang = lang.split("/").firstOrNull()?.trim()
                     )
 
-                    val isStravoOrMoviebox = addon.id.contains("stravo", true) ||
-                        addon.id.contains("hyper", true) ||
-                        addon.manifestUrl.contains("stravo.site", true) ||
-                        rawUrl.contains("hakunaymatata.", true)
                     val isFutureUnreleased = isTargetUnreleasedOrFuture(target)
-                    // Stravo/Hyper omit behaviorHints.filename on many REAL working MP4s (e.g. Demon Slayer S1E1 HTTP 200).
-                    // Only require a verifiable filename when the title is unreleased/future to block wrong-movie fakes.
-                    if (isStravoOrMoviebox && isFutureUnreleased && filename.isBlank() && urlExtractedFilename.isBlank()) {
+                    // Permanently skip dead/broken Stravo, Starvo, Hyper & Hakunaymatata mirrors
+                    if (Regex("stravo|starvo|hyper\\.stravo|hakunaymatata", RegexOption.IGNORE_CASE)
+                            .containsMatchIn("${addon.id} ${addon.manifestUrl} $rawUrl")
+                    ) {
                         continue
                     }
                     // Unreleased future movies never legitimately exist as clean Hotstar/Netflix/Prime WEB-DL OTT rips (catches CNCVerse fake NetMirror links)
@@ -3588,8 +3575,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                         Regex("(?:s\\d{1,2}\\s*e\\d{1,3}|season\\s*\\d+|ep(?:isode)?\\s*\\d+|\\b\\d{1,2}x\\d{1,3}\\b|\\be0*\\d{1,4}\\b|\\[0*\\d{1,4}\\])", RegexOption.IGNORE_CASE)
                             .containsMatchIn("$filename $urlExtractedFilename $title $name")
                     val maxVerifiedGb = if (addon.id.equals("stremio-hdhub", true)) 12.0 else 7.5
-                    val fastPlayableVerified = !isStravoOrMoviebox &&
-                        hasVerifiableTitle &&
+                    val fastPlayableVerified = hasVerifiableTitle &&
                         tvHasEpisodeTag &&
                         (sizeGbNum == null || sizeGbNum <= maxVerifiedGb)
 
@@ -4154,15 +4140,19 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         val priorityAddonOrder = listOf(
             "stremio-plaviohd", "stremio-cncverse", "stremio-hdhub",
-            "stremio-raghav-sources", "stremio-stravo", "stremio-hyper"
+            "stremio-raghav-sources"
         )
-        val fallbackTierDirectIds = setOf("stremio-stravo", "stremio-hyper")
         val deprecatedAddonHosts = setOf(
             "nuviostreams.hayd.uk", "webstreamr.hayd.uk", "webstreamrmbg",
             "bollywood-streams.onrender.com", "streamio-hianime.onrender.com",
             "ytztvio.onrender.com", "einthusan.asaddon.com",
             "desiflix.stremioaddon.workers.dev", "manifest.desitvhub.eu.org",
-            "peerflix.mov"
+            "peerflix.mov",
+            "stravo.site", "starvo.site", "hyper.stravo.site", "stremio-stravo", "stremio-hyper"
+        )
+        val blockedDeadProviderRegex = Regex(
+            "stravo|starvo|hyper\\.stravo|stremio-hyper|hakunaymatata",
+            RegexOption.IGNORE_CASE
         )
         fun isP2pStremioAddon(addon: ProviderConfig): Boolean =
             addon.category.equals("P2P", ignoreCase = true) ||
@@ -4183,27 +4173,23 @@ class AvoRepository(private val prefs: AppPreferences) {
                     !disabledIds.contains(addon.id) &&
                     !isP2pStremioAddon(addon) &&
                     addon.category !in setOf("Catalogs", "Subtitles", "Music", "Live TV & Sports") &&
-                    deprecatedAddonHosts.none { addon.manifestUrl.contains(it, true) || addon.id.contains(it, true) }
+                    deprecatedAddonHosts.none { addon.manifestUrl.contains(it, true) || addon.id.contains(it, true) } &&
+                    !blockedDeadProviderRegex.containsMatchIn("${addon.id} ${addon.name} ${addon.manifestUrl}")
             }
             .sortedBy { addon ->
                 val idx = priorityAddonOrder.indexOf(addon.id)
                 if (idx >= 0) idx else priorityAddonOrder.size
             }
 
-        fun isStravoFallbackAddon(addon: ProviderConfig): Boolean =
-            addon.id in fallbackTierDirectIds || addon.manifestUrl.contains("stravo.site", true)
-
         val directStremioAddons = enabledStremio.filter { addon ->
             if (!isAnimeMedia && !isLikelyAnimeItem(item) && item.genreIds.isNotEmpty() && addon.id.equals("stremio-raghav-sources", true)) {
                 return@filter false
             }
-            !isStravoFallbackAddon(addon) &&
-                !addon.id.equals("stremio-youtube-cinema", true) &&
+            !addon.id.equals("stremio-youtube-cinema", true) &&
                 !isP2pStremioAddon(addon)
         }.sortedBy { addon ->
             com.ariful.euthopiar.engine.StreamAcceleratorEngine.hostScoreForSort(addon.manifestUrl)
         }
-        val fallbackDirectStremioAddons = enabledStremio.filter { isStravoFallbackAddon(it) }
         val plavioCompleted = AtomicBoolean(directStremioAddons.isEmpty())
         val directSourceArrived = CompletableDeferred<Unit>()
         val directWaveDone = CompletableDeferred<Unit>()
@@ -4227,6 +4213,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                     !it.id.startsWith("yt-", true) &&
                     !it.id.startsWith("peertube-", true) &&
                     !blockedTubeRegex.containsMatchIn("${it.providerName} ${it.url}") &&
+                    !blockedDeadProviderRegex.containsMatchIn("${it.providerName} ${it.id} ${it.label} ${it.url}") &&
                     isAllowedStreamLanguage(it, isAnimeMedia, item.originalLanguage)
             }
             if (allowedSources.any { it.isDirectPlayable && it.url.startsWith("http", ignoreCase = true) }) {
@@ -4448,13 +4435,18 @@ class AvoRepository(private val prefs: AppPreferences) {
                 instantDone.complete(Unit)
             }
 
-            // Wave 1A: Fast-Lane inbuilt QuickJS Nuvio (priority Hindi/Anime/Euthopiar repos) waits briefly so instant scrapers get clean sockets
+            // Wave 1A: Fast-Lane inbuilt QuickJS Nuvio (priority Hindi/Anime/Euthopiar repos) starts nearly immediately behind Wave 0B
             if (hindiPriorityUrls.isNotEmpty()) {
                 launch {
                     try {
-                        withTimeoutOrNull(1_200L) { instantDone.await() }
-                        val nuvioImdb = withTimeoutOrNull(1_800L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
-                        val nuvioKitsu = (if (isAnimeMedia) withTimeoutOrNull(600L) { kitsuJob?.await() } else null) ?: quickNuvioKitsuDeferred.await()
+                        withTimeoutOrNull(400L) { instantDone.await() }
+                        val nuvioImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
+                            ?: sharedImdbCache[targetAltTitlesKey]
+                            ?: withTimeoutOrNull(450L) { imdbJob.await() }.orEmpty()
+                        val nuvioKitsu = if (isAnimeMedia) {
+                            sharedKitsuCache[targetAltTitlesKey]
+                                ?: withTimeoutOrNull(350L) { kitsuJob?.await() }.orEmpty()
+                        } else ""
                         val nuvioAlts = sharedAnimeAltTitlesCache[targetAltTitlesKey].orEmpty()
                         localNuvioEngine.resolveStreams(
                             manifestUrls = hindiPriorityUrls,
@@ -4489,14 +4481,18 @@ class AvoRepository(private val prefs: AppPreferences) {
                 fastDone.complete(Unit)
             }
 
-            // Wave 1B: Remaining Fast-Lane inbuilt QuickJS Nuvio repos starts staggered behind Wave 1A
+            // Wave 1B: Remaining Fast-Lane inbuilt QuickJS Nuvio repos runs right behind Wave 1A with zero artificial sleep
             if (generalUrls.isNotEmpty()) {
                 launch {
                     try {
-                        withTimeoutOrNull(1_500L) { instantDone.await() }
-                        kotlinx.coroutines.delay(250L)
-                        val nuvioImdb = withTimeoutOrNull(1_800L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
-                        val nuvioKitsu = (if (isAnimeMedia) withTimeoutOrNull(600L) { kitsuJob?.await() } else null) ?: quickNuvioKitsuDeferred.await()
+                        withTimeoutOrNull(650L) { instantDone.await() }
+                        val nuvioImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
+                            ?: sharedImdbCache[targetAltTitlesKey]
+                            ?: withTimeoutOrNull(600L) { imdbJob.await() }.orEmpty()
+                        val nuvioKitsu = if (isAnimeMedia) {
+                            sharedKitsuCache[targetAltTitlesKey]
+                                ?: withTimeoutOrNull(400L) { kitsuJob?.await() }.orEmpty()
+                        } else ""
                         val nuvioAlts = sharedAnimeAltTitlesCache[targetAltTitlesKey].orEmpty()
                         localNuvioEngine.resolveStreams(
                             manifestUrls = generalUrls,
@@ -4527,14 +4523,14 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // Wave 2: Deep / Multi-hop inbuilt QuickJS Nuvio scrapers (runs after priority instant/fast settle so they never starve instant Euthopiar/Anime scrapers)
+            // Wave 2: Deep / Multi-hop inbuilt QuickJS Nuvio scrapers
             if (allNuvioUrls.isNotEmpty()) {
                 launch {
                     try {
-                        withTimeoutOrNull(1_800L) { instantDone.await() }
-                        withTimeoutOrNull(1_200L) { fastDone.await() }
-                        val nuvioImdb = withTimeoutOrNull(2_000L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
-                        val nuvioKitsu = (if (isAnimeMedia) withTimeoutOrNull(650L) { kitsuJob?.await() } else null) ?: quickNuvioKitsuDeferred.await()
+                        withTimeoutOrNull(900L) { instantDone.await() }
+                        withTimeoutOrNull(600L) { fastDone.await() }
+                        val nuvioImdb = withTimeoutOrNull(1_000L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
+                        val nuvioKitsu = (if (isAnimeMedia) withTimeoutOrNull(450L) { kitsuJob?.await() } else null) ?: quickNuvioKitsuDeferred.await()
                         val nuvioAlts = sharedAnimeAltTitlesCache[targetAltTitlesKey].orEmpty()
                         localNuvioEngine.resolveStreams(
                             manifestUrls = allNuvioUrls,
@@ -4582,34 +4578,6 @@ class AvoRepository(private val prefs: AppPreferences) {
                     kotlinx.coroutines.delay(20L)
                 }
                 directWaveDone.complete(Unit)
-            }
-
-            // Wave 2B: Stravo / Hyper demoted late fallback wave (only runs after Tier 1 direct providers)
-            if (fallbackDirectStremioAddons.isNotEmpty()) {
-                launch {
-                    try {
-                        directWaveDone.await()
-                        val resolvedImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
-                            ?: withTimeoutOrNull(1_500L) { imdbJob.await() }
-                        val initialEpMap = EpisodeMappingInfo(imdbId = resolvedImdb)
-                        fallbackDirectStremioAddons.map { addon ->
-                            async {
-                                try {
-                                    val list = queryStremioAddon(addon, target, resolvedImdb, initialEpMap, sharedLazyMapping)
-                                    if (list.isNotEmpty()) {
-                                        emitBatch(list, emptyList())
-                                    }
-                                } catch (c: kotlinx.coroutines.CancellationException) {
-                                    throw c
-                                } catch (_: Throwable) {
-                                }
-                            }
-                        }.awaitAll()
-                    } catch (c: kotlinx.coroutines.CancellationException) {
-                        throw c
-                    } catch (_: Throwable) {
-                    }
-                }
             }
 
             // Archive.org direct MP4s when available

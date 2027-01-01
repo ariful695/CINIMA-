@@ -784,6 +784,7 @@ export const stremioAddonService = {
         if (m.endsWith('/repo.json') || m.endsWith('/cs.json')) return false;
         if (m.includes('cinemeta.strem.io') || m.includes('opensubtitles')) return false;
         if (m.includes('nuviostreams.hayd.uk') || m.includes('webstreamr.hayd.uk') || m.includes('webstreamrmbg.baby-beamup.club')) return false;
+        if (m.includes('stravo.site') || m.includes('starvo.site') || /stremio-stravo|stremio-hyper|stremionet-stravo|stremionet-hyper/i.test(a.id || '')) return false;
         if (!p2pEnabled && isTorrentOnlyAddonUrl(m, a.id, a.name)) return false;
         // Respect core provider toggles from SettingsScreen
         if (m.includes('torrentio.strem.fun') && toggles.torrentio === false) return false;

@@ -680,28 +680,6 @@ object DefaultProviders {
             category = "Anime"
         ),
         ProviderConfig(
-            id = "stremio-stravo",
-            name = "Stravo Fallback (VegaMovies · MovieBox MP4)",
-            author = "Stravo",
-            description = "Fallback HTTPS CDN MP4 mirrors when primary direct providers are unavailable.",
-            manifestUrl = "https://stravo.site/local/manifest.json",
-            kind = ProviderKind.STREMIO,
-            tags = listOf("Hindi", "Dual Audio", "Fallback"),
-            pluginCount = 1,
-            category = "Fallback"
-        ),
-        ProviderConfig(
-            id = "stremio-hyper",
-            name = "Hyper Fallback (DASH HD)",
-            author = "Stravo",
-            description = "Fallback DASH mirrors for movies and series.",
-            manifestUrl = "https://hyper.stravo.site/local/manifest.json",
-            kind = ProviderKind.STREMIO,
-            tags = listOf("Hindi", "English", "Fallback"),
-            pluginCount = 1,
-            category = "Fallback"
-        ),
-        ProviderConfig(
             id = "stremio-playfy",
             name = "PlayFy Live TV & Sports",
             author = "AVOPLAY",

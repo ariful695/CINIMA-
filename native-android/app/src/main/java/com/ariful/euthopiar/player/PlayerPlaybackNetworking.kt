@@ -201,7 +201,7 @@ object PlayerPlaybackNetworking {
                 // Probe System DNS first without wasting a second thread sleeping in DoH; fall back immediately on error/empty/timeout
                 val sysFuture = dnsWorkerPool.submit<List<InetAddress>> { Dns.SYSTEM.lookup(hostname) }
                 val sys = try {
-                    sysFuture.get(950L, TimeUnit.MILLISECONDS)
+                    sysFuture.get(500L, TimeUnit.MILLISECONDS)
                 } catch (_: Throwable) {
                     sysFuture.cancel(true)
                     emptyList()
@@ -417,7 +417,6 @@ object PlayerPlaybackNetworking {
     private fun requiresNativePlayerUserAgent(host: String): Boolean {
         val h = host.lowercase()
         return h in nativeUaPreferredHosts ||
-            h.contains("hakunaymatata.com") ||
             h.contains("aoneroom.com") ||
             h.contains("inmoviebox.com")
     }

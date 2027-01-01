@@ -219,7 +219,7 @@ class InbuiltNuvioJsEngine(
     // NUVIO_JS_POLYFILL_BOOTSTRAP, compiled plugin AST, and plugin-internal caches (seed/cookie/domain) warm across runs.
     // Scaled down on 32-bit/low-RAM phones to keep native JS heap allocation well under the 32-bit VAS ceiling.
     private val vmThreadSeq = AtomicInteger(1)
-    private val vmPoolSize = if (is32BitProcess) 8 else 12
+    private val vmPoolSize = if (is32BitProcess) 10 else 16
     private val warmVmIdleTtlMs = 3L * 60L * 1000L
     private fun effectiveMaxWarmVmsPerSlot(): Int = if (isLowMemoryDevice) 1 else 2
     private val slotPermits = Semaphore(vmPoolSize)
@@ -447,11 +447,11 @@ class InbuiltNuvioJsEngine(
     }
 
     // Dedicated per-lane concurrency gates aligned tightly with vmPoolSize to avoid OOM bursts and socket starvation
-    private val scriptFetchGate = Semaphore(if (is32BitProcess) 12 else 20)
-    private val instantRunGate = Semaphore(if (is32BitProcess) 5 else 8)
-    private val fastRunGate = Semaphore(if (is32BitProcess) 3 else 5)
-    private val deepRunGate = Semaphore(if (is32BitProcess) 2 else 3)
-    private val globalManifestGate = Semaphore(12)
+    private val scriptFetchGate = Semaphore(if (is32BitProcess) 16 else 28)
+    private val instantRunGate = Semaphore(if (is32BitProcess) 6 else 10)
+    private val fastRunGate = Semaphore(if (is32BitProcess) 6 else 10)
+    private val deepRunGate = Semaphore(if (is32BitProcess) 4 else 6)
+    private val globalManifestGate = Semaphore(16)
 
     private val manifestCache = ConcurrentHashMap<String, CachedEntry<ManifestPayload>>()
     private val manifestInFlight = ConcurrentHashMap<String, CompletableDeferred<ManifestPayload?>>()
@@ -490,7 +490,13 @@ class InbuiltNuvioJsEngine(
         "badboysxs-morpheus.hf.space",
         "manifest.desitvhub.eu.org",
         "desiflix.stremioaddon.workers.dev",
-        "fyvio.songoku.qzz.io"
+        "fyvio.songoku.qzz.io",
+        "stravo.site",
+        "hyper.stravo.site",
+        "v2.stravo.site",
+        "animee.stravo.site",
+        "cdn.stravo.site",
+        "starvo.site"
     )
 
     private val manifestTtlMs = 30L * 60L * 1000L
@@ -1072,14 +1078,14 @@ class InbuiltNuvioJsEngine(
         }
 
         val execTimeoutMs = when (lane) {
-            "instant" -> 9_000L
-            "fast" -> 10_500L
-            else -> 12_000L
+            "instant" -> 6_000L
+            "fast" -> 7_500L
+            else -> 9_000L
         }
         val graceMs = when (lane) {
-            "instant" -> 5_500L
-            "fast" -> 6_000L
-            else -> 6_500L
+            "instant" -> 2_200L
+            "fast" -> 2_800L
+            else -> 3_500L
         }
         val laneGate = when (lane) {
             "instant" -> instantRunGate
@@ -1150,9 +1156,9 @@ class InbuiltNuvioJsEngine(
                     }
                     if (freshSources.isNotEmpty()) {
                         val hitScrapers = scrapersWithHits.incrementAndGet()
-                        if ((lane == "instant" && hitScrapers >= 24 && uniqueSourceCount >= 64) ||
-                            (lane == "fast" && hitScrapers >= 22 && uniqueSourceCount >= 56) ||
-                            (lane == "deep" && hitScrapers >= 20 && uniqueSourceCount >= 48)
+                        if ((lane == "instant" && hitScrapers >= 6 && uniqueSourceCount >= 14) ||
+                            (lane == "fast" && hitScrapers >= 8 && uniqueSourceCount >= 20) ||
+                            (lane == "deep" && hitScrapers >= 8 && uniqueSourceCount >= 20)
                         ) {
                             if (graceStarted.compareAndSet(false, true)) {
                                 val tJob = launch {
@@ -1178,7 +1184,7 @@ class InbuiltNuvioJsEngine(
             }
         }
 
-        val overallWaitMs = if (lane == "deep") execTimeoutMs + 13_000L else execTimeoutMs + 6_500L
+        val overallWaitMs = if (lane == "deep") execTimeoutMs + 4_500L else execTimeoutMs + 2_500L
         withTimeoutOrNull(overallWaitMs) {
             earlyExitSignal.await()
         }
@@ -1933,8 +1939,7 @@ class InbuiltNuvioJsEngine(
             val hasRangeProbe = !req.header("Range").isNullOrBlank()
             val manualRedirect = opts?.optString("redirect")?.equals("manual", ignoreCase = true) == true
             val client = if (manualRedirect) noRedirectHttpClient else httpClient
-            val canRetry = (method == "GET" || method == "HEAD") && !hasRangeProbe
-            val maxAttempts = if (canRetry) 2 else 1
+            val maxAttempts = 1
             var lastErr: Exception? = null
             for (attempt in 1..maxAttempts) {
                 if (state?.isDisposed?.get() == true) break
@@ -2010,7 +2015,7 @@ class InbuiltNuvioJsEngine(
                             url = url,
                             userAgent = resolvedUa,
                             headers = outgoingHeaders,
-                            timeoutMs = 9_000L
+                            timeoutMs = 4_500L
                         )
                         if (bypass != null && bypass.body.isNotBlank()) {
                             clearDeadFetchHostFailure(reqHost)
@@ -2152,6 +2157,7 @@ class InbuiltNuvioJsEngine(
                 streamUrl = "https://${pdMatch.groupValues[1]}/api/file/${pdMatch.groupValues[2]}?download"
             }
             if (!streamUrl.startsWith("http://", true) && !streamUrl.startsWith("https://", true)) continue
+            if (Regex("stravo|starvo|hyper\\.stravo|hakunaymatata", RegexOption.IGNORE_CASE).containsMatchIn(streamUrl)) continue
             if (!seenUrls.add(streamUrl)) continue
 
             val nameStr = raw.optString("name")

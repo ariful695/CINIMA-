@@ -383,18 +383,25 @@ internal fun isP2pSource(source: StreamSource): Boolean =
         source.url.contains("/api/torrent/stream", ignoreCase = true) ||
         source.url.substringBefore('?').endsWith(".torrent", ignoreCase = true)
 
+private val BLOCKED_DEAD_PROVIDER_REGEX = Regex(
+    "stravo|starvo|hyper\\.stravo|stremio-hyper|hakunaymatata",
+    RegexOption.IGNORE_CASE
+)
+
+internal fun isBlockedDeadProvider(source: StreamSource): Boolean {
+    val hay = "${source.providerName} ${source.id} ${source.label} ${source.note.orEmpty()} ${source.url}"
+    return BLOCKED_DEAD_PROVIDER_REGEX.containsMatchIn(hay)
+}
+
 private fun autoplayTier(source: StreamSource): Int {
-    if (isP2pSource(source)) return 7
+    if (isP2pSource(source) || isBlockedDeadProvider(source)) return 7
     if (source.url.startsWith("stremio-lazy://yt|", true) || source.format.equals("youtube", true)) return 6 // YouTube strictly last
-    val hay = "${source.providerName} ${source.id} ${source.url}".lowercase()
-    val isStravoOrMoviebox = hay.contains("stravo") || hay.contains("hyper") || hay.contains("hakunaymatata")
     val isShowcase = isFastDirectShowcaseSource(source)
     val isEuthopiar = isEuthopiarSource(source)
     val directMp4 = isDirectMp4Source(source)
     val isFastDirect = isPriorityDirectSource(source)
     val isRemux = source.url.contains("remux=1", ignoreCase = true)
     return when {
-        isStravoOrMoviebox -> 4 // Demoted out of first-tier to late fallback behind all real direct providers
         (isEuthopiar || isShowcase) && !isRemux -> 0 // Euthopiar, PALVIO, cncverse, cinezo, net mirror, 7 clouds, 4khdhub always at the very top
         (directMp4 || isFastDirect) && !isRemux -> 1 // Fastest direct MP4 or HLS CDN
         source.isDirectPlayable && !isRemux -> 2 // Other direct HTTP playable stream
@@ -664,9 +671,9 @@ private suspend fun probeTopAutoplayCandidates(
     isAnimeTarget: Boolean = false
 ): List<StreamSource> = coroutineScope {
     val probeTimeoutClient = sharedProbeClient.newBuilder()
-        .connectTimeout(1_200, TimeUnit.MILLISECONDS)
-        .readTimeout(1_200, TimeUnit.MILLISECONDS)
-        .callTimeout(1_750, TimeUnit.MILLISECONDS)
+        .connectTimeout(900, TimeUnit.MILLISECONDS)
+        .readTimeout(900, TimeUnit.MILLISECONDS)
+        .callTimeout(1_200, TimeUnit.MILLISECONDS)
         .build()
     val eligible = candidates.withIndex().filter { (_, src) ->
         !isP2pSource(src) &&
@@ -777,7 +784,7 @@ private suspend fun probeTopAutoplayCandidates(
         }
     }
 
-    withTimeoutOrNull(1_400L) {
+    withTimeoutOrNull(950L) {
         firstWinner.await()
     }
     jobs.forEach { it.cancel() }
@@ -815,6 +822,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
 
     fun isRealDirectHttp(src: StreamSource): Boolean =
         !isBlockedTubeSource(src) &&
+            !isBlockedDeadProvider(src) &&
             AvoRepository.isAllowedStreamLanguage(src, isAnimeTarget, target.item.originalLanguage) &&
             !isP2pSource(src) &&
             src.isDirectPlayable &&
@@ -910,7 +918,7 @@ private suspend fun resolveBestAutoplayStreamUncached(
             // launch the best direct link immediately instead of stalling until deep/P2P waves time out.
             val watcherC = launch {
                 firstDirectArrived.await()
-                kotlinx.coroutines.delay(650L)
+                kotlinx.coroutines.delay(220L)
                 if (!winnerSignal.isCompleted) {
                     val directReady = latest.sources
                         .filter(::isRealDirectHttp)

@@ -256,7 +256,7 @@ fun ServerPickerSheet(
         }
 
         fun mergeAndSort(rawList: List<StreamSource>): List<StreamSource> {
-            val merged = rawList.filterNot(::isP2pSource)
+            val merged = rawList.filter { !isP2pSource(it) && !isBlockedDeadProvider(it) }
                 .distinctBy { "${it.url.trim().lowercase()}::${it.audioLanguage}" }
                 .map { src -> probedByUrl[src.url.trim()] ?: src }
             val sortLang = if (selectedLanguage == "All" && preferHindiDualDefault) "Hindi" else selectedLanguage
@@ -325,6 +325,7 @@ fun ServerPickerSheet(
                 repository.resolveStreamsProgressive(target, forceRefresh = forceRefresh).collect { batch ->
                     val filteredBatch = batch.sources.filter {
                         !isP2pSource(it) &&
+                            !isBlockedDeadProvider(it) &&
                             AvoRepository.isAllowedStreamLanguage(it, isAnimeSheetTarget, target.item.originalLanguage)
                     }
                     if (filteredBatch.isNotEmpty() || batch.subtitles.isNotEmpty()) {
@@ -427,7 +428,7 @@ fun ServerPickerSheet(
         preferHindiDualDefault
     ) {
         val matchingCriteria = sources.filter { src ->
-            if (isP2pSource(src)) return@filter false
+            if (isP2pSource(src) || isBlockedDeadProvider(src)) return@filter false
             val lTags = sourceLanguageTags[serverSelectionKey(src)].orEmpty()
             val langOk = when (selectedLanguage) {
                 "All" -> true

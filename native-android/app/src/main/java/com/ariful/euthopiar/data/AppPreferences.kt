@@ -132,6 +132,24 @@ class AppPreferences(context: Context) {
         if (prefs.contains("theme_accent")) {
             prefs.edit().remove("theme_accent").apply()
         }
+
+        if (!prefs.getBoolean("stravo_hyper_removed_v1", false)) {
+            val deadStravoRegex = Regex(
+                "stravo|starvo|hyper\\.stravo|stremio-hyper|hakunaymatata",
+                RegexOption.IGNORE_CASE
+            )
+            val cleanedCustom = getCustomProviders().filterNot { p ->
+                deadStravoRegex.containsMatchIn("${p.id} ${p.name} ${p.manifestUrl} ${p.description}")
+            }
+            saveCustomProviders(cleanedCustom)
+            val cleanedDisabled = getDisabledProviderIds().filterNot { id ->
+                deadStravoRegex.containsMatchIn(id)
+            }.toSet()
+            prefs.edit()
+                .putStringSet("disabled_provider_ids", cleanedDisabled)
+                .putBoolean("stravo_hyper_removed_v1", true)
+                .apply()
+        }
     }
 
     private fun saveProfilesInternal(profiles: List<AvoUserProfile>) {

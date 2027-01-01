@@ -738,30 +738,30 @@ object StreamingPlaybackCacheManager {
         val is32BitDevice = Build.SUPPORTED_64_BIT_ABIS.isEmpty()
         val isLowRam = is32BitDevice || (am?.isLowRamDevice == true) || memClassMb <= 192 || memInfo.lowMemory
 
-        // Generous sustained RAM budget + ultra-snappy initial startup threshold (120ms playStart)
+        // Generous sustained RAM budget + ultra-snappy initial startup threshold (180ms VOD / 200ms Live)
         val targetRamMb = if (isLowRam) {
-            bufferMbPref.coerceIn(20, 28)
+            bufferMbPref.coerceIn(24, 36)
         } else {
-            bufferMbPref.coerceIn(48, 80)
+            bufferMbPref.coerceIn(64, 112)
         }
         val targetBufferBytes = targetRamMb * 1024 * 1024
         val minBufferMs = when {
-            isLive -> 6_000
-            isLowRam -> 18_000
-            else -> 28_000
+            isLive -> 5_000
+            isLowRam -> 15_000
+            else -> 20_000
         }
         val maxBufferMs = when {
             isLive -> 22_000
-            else -> (bufferMbPref * 1_100).coerceIn(55_000, 90_000)
+            else -> (bufferMbPref * 1_200).coerceIn(60_000, 110_000)
         }
-        val startupMs = if (startupPrebufferSeconds <= 1) 650 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
-        val playStartMs = if (isLive) 450 else startupMs
-        val rebufferMs = if (isLive) 1_200 else (playStartMs + 950).coerceIn(1_500, 2_800)
+        val startupMs = if (startupPrebufferSeconds <= 1) 180 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
+        val playStartMs = if (isLive) 200 else startupMs
+        val rebufferMs = if (isLive) 700 else (playStartMs + 550).coerceIn(700, 1_500)
 
         return DefaultLoadControl.Builder()
             .setTargetBufferBytes(targetBufferBytes)
             .setBufferDurationsMs(minBufferMs, maxBufferMs, playStartMs, rebufferMs)
-            .setBackBuffer(if (isLive) 6_000 else 18_000, !isLive)
+            .setBackBuffer(if (isLive) 6_000 else 24_000, !isLive)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
     }

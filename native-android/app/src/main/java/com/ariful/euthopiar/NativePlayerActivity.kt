@@ -187,6 +187,7 @@ import androidx.media3.exoplayer.drm.HttpMediaDrmCallback
 import androidx.media3.exoplayer.drm.LocalMediaDrmCallback
 import androidx.media3.exoplayer.drm.MediaDrmCallback
 import androidx.media3.exoplayer.drm.MediaDrmCallbackException
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.BehindLiveWindowException
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
@@ -1171,7 +1172,7 @@ class NativePlayerActivity : AppCompatActivity() {
                         repository = lazyLiveRepository,
                         target = target,
                         preferredQuality = preferredQuality,
-                        initialSourceTimeoutMs = 5_500L
+                        initialSourceTimeoutMs = 4_200L
                     )
                 }
             } catch (c: CancellationException) {
@@ -7479,7 +7480,23 @@ class NativePlayerActivity : AppCompatActivity() {
                 null
             }
 
-            val mediaSource = sourceFactory?.createMediaSource(mediaItem)
+            val isDashStream = effectiveUrl.contains(".mpd", true) ||
+                forcedMimeOverride == MimeTypes.APPLICATION_MPD ||
+                streamFormatHint.equals("dash", true)
+            val isHlsStream = isSegmentedStream && !isDashStream &&
+                (effectiveUrl.contains(".m3u8", true) ||
+                    effectiveUrl.contains("chunklist", true) ||
+                    isDisguisedSegmented ||
+                    forcedMimeOverride == MimeTypes.APPLICATION_M3U8 ||
+                    streamFormatHint.equals("hls", true))
+
+            val mediaSource = if (dsFactory != null && isHlsStream && drm == null) {
+                HlsMediaSource.Factory(dsFactory)
+                    .setAllowChunklessPreparation(true)
+                    .createMediaSource(mediaItem)
+            } else {
+                sourceFactory?.createMediaSource(mediaItem)
+            }
             exo.setSeekParameters(SeekParameters.CLOSEST_SYNC)
             if (mediaSource != null) {
                 if (safeStartPos > 0L) {

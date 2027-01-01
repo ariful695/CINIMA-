@@ -336,6 +336,11 @@ fun MediaDetailsScreen(
             season = primaryPlayTarget.seasonNumber,
             episode = primaryPlayTarget.episodeNumber
         )
+        triggerAutoplayPrefetch(
+            repository = repository,
+            target = primaryPlayTarget,
+            preferredQuality = preferredQuality
+        )
     }
 
     Box(
