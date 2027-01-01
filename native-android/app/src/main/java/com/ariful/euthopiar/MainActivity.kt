@@ -1585,11 +1585,15 @@ private fun AvoPlayNativeApp(
             )
         }
 
-        // Fullscreen Media Details Overlay
+        // Fullscreen Media Details Overlay with smooth scale-morph transition
         AnimatedVisibility(
             visible = detailStack.isNotEmpty(),
-            enter = slideInVertically(tween(260)) { it / 8 } + fadeIn(tween(220)),
-            exit = slideOutVertically(tween(220)) { it / 8 } + fadeOut(tween(180))
+            enter = slideInVertically(tween(280)) { it / 10 } +
+                androidx.compose.animation.scaleIn(initialScale = 0.94f, animationSpec = tween(280)) +
+                fadeIn(tween(240)),
+            exit = slideOutVertically(tween(220)) { it / 10 } +
+                androidx.compose.animation.scaleOut(targetScale = 0.96f, animationSpec = tween(220)) +
+                fadeOut(tween(180))
         ) {
             val activeDetailItem = detailStack.lastOrNull()
             if (activeDetailItem != null) {

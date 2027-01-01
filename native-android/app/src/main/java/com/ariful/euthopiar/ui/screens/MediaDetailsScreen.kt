@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -64,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -347,12 +349,15 @@ fun MediaDetailsScreen(
         }
     }
 
+    val detailListState = rememberLazyListState()
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(AvoColors.VoidBlack)
     ) {
         LazyColumn(
+            state = detailListState,
             modifier = Modifier
                 .fillMaxSize()
                 .navigationBarsPadding()
@@ -365,6 +370,7 @@ fun MediaDetailsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(410.dp)
+                        .clipToBounds()
                         .background(AvoColors.VoidBlack)
                 ) {
                     ResilientTmdbImage(
@@ -375,7 +381,19 @@ fun MediaDetailsScreen(
                         contentDescription = activeItem.title,
                         contentScale = ContentScale.Crop,
                         showShimmerWhileLoading = true,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val scrollPx = if (detailListState.firstVisibleItemIndex == 0) {
+                                    detailListState.firstVisibleItemScrollOffset.toFloat()
+                                } else 500f
+                                val ratio = (scrollPx / size.height.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                translationY = scrollPx * 0.42f
+                                val sc = 1f + ratio * 0.08f
+                                scaleX = sc
+                                scaleY = sc
+                                alpha = (1f - ratio * 0.48f).coerceIn(0.35f, 1f)
+                            },
                         fallbackContent = {
                             Box(
                                 modifier = Modifier
@@ -402,17 +420,18 @@ fun MediaDetailsScreen(
                             )
                     )
 
-                    // Bottom Scrim
+                    // Bottom Scrim with subtle ambient glow blend
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(250.dp)
+                            .height(256.dp)
                             .align(Alignment.BottomCenter)
                             .background(
                                 Brush.verticalGradient(
                                     listOf(
                                         Color.Transparent,
-                                        AvoColors.VoidBlack.copy(alpha = 0.72f),
+                                        Color(0x28141A2E),
+                                        AvoColors.VoidBlack.copy(alpha = 0.78f),
                                         AvoColors.VoidBlack
                                     )
                                 )

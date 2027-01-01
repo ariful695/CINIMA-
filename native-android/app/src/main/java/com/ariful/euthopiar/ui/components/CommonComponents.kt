@@ -7,6 +7,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -29,6 +30,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -676,7 +678,7 @@ fun ResilientUrlImage(
                     size(maxSizePx, maxSizePx)
                 }
             }
-            .crossfade(110)
+            .crossfade(65)
             .build()
     }
 
@@ -756,7 +758,7 @@ fun preloadPosterBatch(
     context: android.content.Context,
     items: List<MediaItem>,
     serverBaseUrl: String = AppPreferences(context).getServerBaseUrl(),
-    limit: Int = 18
+    limit: Int = 24
 ) {
     if (items.isEmpty()) return
     val loader = coil.Coil.imageLoader(context)
@@ -805,13 +807,16 @@ fun PosterMediaCard(
             .width(effectiveWidth)
             .height(effectiveHeight)
             .then(tapMod)
-            .shadow(16.dp, cardShape, spotColor = Color.Black.copy(alpha = 0.85f))
+            .shadow(4.dp, cardShape, spotColor = Color.Black.copy(alpha = 0.65f))
             .clip(cardShape)
             .background(AvoColors.CardDark)
             .border(
-                0.9.dp,
-                Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.06f))
+                1.dp,
+                Brush.linearGradient(
+                    0f to Color.White.copy(alpha = 0.42f),
+                    0.35f to Color(0xFF67E8F9).copy(alpha = 0.24f),
+                    0.7f to Color(0xFFA78BFA).copy(alpha = 0.16f),
+                    1f to Color.White.copy(alpha = 0.10f)
                 ),
                 cardShape
             )
@@ -851,6 +856,18 @@ fun PosterMediaCard(
             }
         )
 
+        // Subtle top-edge luminous glass sheen + bottom depth gradient
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(32.dp)
+                .align(Alignment.TopCenter)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.10f), Color.Transparent)
+                    )
+                )
+        )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -862,6 +879,68 @@ fun PosterMediaCard(
                     )
                 )
         )
+
+        // Top-left compact frosted Rating Pill
+        if (item.voteAverage > 0.0) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(Color(0xB8090B12))
+                    .border(0.6.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(7.dp))
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Star,
+                    contentDescription = null,
+                    tint = AvoColors.ImdbYellow,
+                    modifier = Modifier.size(9.5.dp)
+                )
+                Text(
+                    text = String.format(java.util.Locale.US, "%.1f", item.voteAverage),
+                    color = Color.White,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        // Top-right smart Hindi / Anime / 720p frosted micro-badge
+        val isHindiCard = remember(item.originalLanguage, item.title) {
+            item.originalLanguage.equals("hi", true) ||
+                item.title.contains("hindi", ignoreCase = true)
+        }
+        val isAnimeCard = remember(item.genreIds, item.originalLanguage, item.title) {
+            AvoRepository.isLikelyAnimeTarget(item.genreIds, item.originalLanguage, item.title)
+        }
+        val badgePair: Pair<String, Color>? = when {
+            isHindiCard -> "HINDI" to Color(0xFF10B981)
+            isAnimeCard -> "ANIME" to Color(0xFF8B5CF6)
+            item.voteAverage >= 7.0 -> "720p" to Color(0xFF06B6D4)
+            else -> null
+        }
+        badgePair?.let { (badgeLabel, badgeTint) ->
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(badgeTint.copy(alpha = 0.34f))
+                    .border(0.7.dp, badgeTint.copy(alpha = 0.78f), RoundedCornerShape(7.dp))
+                    .padding(horizontal = 5.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = badgeLabel,
+                    color = Color.White,
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.2.sp
+                )
+            }
+        }
     }
 }
 
@@ -896,13 +975,16 @@ fun RankedPosterMediaCard(
             .width(effectiveWidth)
             .height(cardHeight)
             .then(tapMod)
-            .shadow(16.dp, cardShape, spotColor = Color.Black.copy(alpha = 0.90f))
+            .shadow(6.dp, cardShape, spotColor = Color.Black.copy(alpha = 0.72f))
             .clip(cardShape)
             .background(AvoColors.CardDark)
             .border(
-                0.9.dp,
-                Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f))
+                1.dp,
+                Brush.linearGradient(
+                    0f to Color.White.copy(alpha = 0.44f),
+                    0.4f to Color(0xFF67E8F9).copy(alpha = 0.25f),
+                    0.75f to Color(0xFFA78BFA).copy(alpha = 0.18f),
+                    1f to Color.White.copy(alpha = 0.10f)
                 ),
                 cardShape
             )
@@ -1359,13 +1441,14 @@ fun FloatingBottomDock(
             horizontalArrangement = Arrangement.spacedBy(if (isDocked) 0.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left/Main Liquid Glass Capsule containing existing 4 tabs stacked Icon + Label
-            Row(
+            // Left/Main Liquid Glass Capsule with gliding morphing pill & active glow indicator
+            val activeDockIdx = DOCK_ENTRIES.indexOfFirst { it.tab == activeTab }
+            BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
-                    .height(60.dp)
+                    .height(62.dp)
                     .shadow(
-                        elevation = if (isDocked) 10.dp else 24.dp,
+                        elevation = if (isDocked) 10.dp else 22.dp,
                         shape = pillShape,
                         ambientColor = Color.Black.copy(alpha = 0.72f),
                         spotColor = Color.Black.copy(alpha = 0.75f)
@@ -1373,97 +1456,136 @@ fun FloatingBottomDock(
                     .clip(pillShape)
                     .background(glassFill)
                     .background(glassSheen)
-                    .border(0.9.dp, rimBorder, pillShape)
-                    .padding(horizontal = 5.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                    .border(0.95.dp, rimBorder, pillShape)
+                    .padding(horizontal = 5.dp, vertical = 4.dp)
             ) {
-                DOCK_ENTRIES.forEach { entry ->
-                    val isSelected = activeTab == entry.tab
-                    val tapMod = rememberSpringTapModifier(
-                        onClick = { onSelectTab(entry.tab) },
-                        scaleDown = 0.91f
-                    )
-                    val iconScale by animateFloatAsState(
-                        targetValue = if (isSelected) 1.07f else 1f,
-                        animationSpec = spring(stiffness = 420f, dampingRatio = 0.72f),
-                        label = "dockIconScale"
-                    )
-                    val fgColor by animateColorAsState(
-                        targetValue = if (isSelected) appleLiquidBlue else Color.White.copy(alpha = 0.90f),
-                        animationSpec = tween(durationMillis = 180),
-                        label = "dockFgColor"
-                    )
-                    val innerHighlight = if (isSelected) {
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.White.copy(alpha = 0.22f),
-                                Color.White.copy(alpha = 0.11f)
-                            )
-                        )
-                    } else {
-                        Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
-                    }
+                val tabWidth = maxWidth / DOCK_ENTRIES.size.coerceAtLeast(1)
+                val indicatorOffsetX by animateDpAsState(
+                    targetValue = if (activeDockIdx >= 0) tabWidth * activeDockIdx else 0.dp,
+                    animationSpec = spring(
+                        dampingRatio = 0.76f,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    label = "dockPillSlideX"
+                )
+                val indicatorAlpha by animateFloatAsState(
+                    targetValue = if (activeDockIdx >= 0) 1f else 0f,
+                    animationSpec = tween(180),
+                    label = "dockPillAlpha"
+                )
 
-                    Column(
+                if (indicatorAlpha > 0.01f) {
+                    Box(
                         modifier = Modifier
-                            .weight(1f)
+                            .offset(x = indicatorOffsetX)
+                            .width(tabWidth)
                             .fillMaxHeight()
-                            .then(tapMod)
+                            .graphicsLayer { alpha = indicatorAlpha }
                             .clip(RoundedCornerShape(50))
-                            .background(innerHighlight)
-                            .then(
-                                if (isSelected) {
-                                    Modifier.border(
-                                        0.7.dp,
-                                        Brush.verticalGradient(
-                                            listOf(
-                                                Color.White.copy(alpha = 0.34f),
-                                                Color.White.copy(alpha = 0.08f)
-                                            )
-                                        ),
-                                        RoundedCornerShape(50)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color(0xFF38BDF8).copy(alpha = 0.22f),
+                                        Color(0xFF8B5CF6).copy(alpha = 0.14f),
+                                        Color.White.copy(alpha = 0.08f)
                                     )
-                                } else Modifier
-                            )
-                            .padding(horizontal = 2.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Box {
-                            Icon(
-                                imageVector = entry.icon,
-                                contentDescription = entry.label,
-                                tint = fgColor,
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .graphicsLayer {
-                                        scaleX = iconScale
-                                        scaleY = iconScale
-                                    }
-                            )
-                            if (entry.tab == NavTab.DOWNLOADS && activeDownloadsCount > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .align(Alignment.TopEnd)
-                                        .offset(x = 3.dp, y = (-2).dp)
-                                        .clip(CircleShape)
-                                        .background(appleLiquidBlue)
-                                        .border(1.dp, Color(0xFF0A0B10), CircleShape)
                                 )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = entry.label,
-                            color = fgColor,
-                            fontSize = 10.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
+                            )
+                            .border(
+                                0.8.dp,
+                                Brush.linearGradient(
+                                    listOf(
+                                        Color(0xFF67E8F9).copy(alpha = 0.65f),
+                                        Color.White.copy(alpha = 0.34f),
+                                        Color(0xFFA78BFA).copy(alpha = 0.45f)
+                                    )
+                                ),
+                                RoundedCornerShape(50)
+                            )
+                    ) {
+                        // Top glowing pill rim bar
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 2.dp)
+                                .width(22.dp)
+                                .height(2.5.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(Color(0xFF22D3EE), Color(0xFFE0F2FE), Color(0xFFA78BFA))
+                                    )
+                                )
                         )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    DOCK_ENTRIES.forEach { entry ->
+                        val isSelected = activeTab == entry.tab
+                        val tapMod = rememberSpringTapModifier(
+                            onClick = { onSelectTab(entry.tab) },
+                            scaleDown = 0.91f
+                        )
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (isSelected) 1.09f else 1f,
+                            animationSpec = spring(stiffness = 420f, dampingRatio = 0.72f),
+                            label = "dockIconScale"
+                        )
+                        val fgColor by animateColorAsState(
+                            targetValue = if (isSelected) Color(0xFF7DD3FC) else Color.White.copy(alpha = 0.88f),
+                            animationSpec = tween(durationMillis = 180),
+                            label = "dockFgColor"
+                        )
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .then(tapMod)
+                                .padding(horizontal = 2.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box {
+                                Icon(
+                                    imageVector = entry.icon,
+                                    contentDescription = entry.label,
+                                    tint = fgColor,
+                                    modifier = Modifier
+                                        .size(21.dp)
+                                        .graphicsLayer {
+                                            scaleX = iconScale
+                                            scaleY = iconScale
+                                        }
+                                )
+                                if (entry.tab == NavTab.DOWNLOADS && activeDownloadsCount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .align(Alignment.TopEnd)
+                                            .offset(x = 3.dp, y = (-2).dp)
+                                            .clip(CircleShape)
+                                            .background(appleLiquidBlue)
+                                            .border(1.dp, Color(0xFF0A0B10), CircleShape)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = entry.label,
+                                color = fgColor,
+                                fontSize = 10.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

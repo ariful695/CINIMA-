@@ -75,6 +75,10 @@ class AvoApplication : Application(), ImageLoaderFactory {
             )
         }
         runCatching {
+            val ramCapMb = prefs.getSettingInt("ram_cache_limit_mb", 0)
+            if (ramCapMb > 0) {
+                StreamingPlaybackCacheManager.setRamCacheCapMb(ramCapMb)
+            }
             StreamingPlaybackCacheManager.runMaintenanceCleanup(
                 context = appCtx,
                 autoCleanup = prefs.getSettingBoolean("auto_cache_cleanup", true),
@@ -102,8 +106,8 @@ class AvoApplication : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader {
         val coilDispatcher = Dispatcher().apply {
-            maxRequests = 24
-            maxRequestsPerHost = 8
+            maxRequests = 32
+            maxRequestsPerHost = 12
         }
         return ImageLoader.Builder(applicationContext)
             .components {
@@ -147,7 +151,7 @@ class AvoApplication : Application(), ImageLoaderFactory {
             .allowHardware(true)
             .allowRgb565(true)
             .respectCacheHeaders(false)
-            .crossfade(100)
+            .crossfade(65)
             .build()
     }
 
@@ -187,18 +191,21 @@ class AvoApplication : Application(), ImageLoaderFactory {
         super.onTrimMemory(level)
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             runCatching { Coil.imageLoader(applicationContext).memoryCache?.trimMemory(level) }
+            runCatching { StreamingPlaybackCacheManager.trimMemory(level) }
             runCatching { AvoRepository.nuvioEngine().trimWarmVmsAsync() }
             runCatching { com.ariful.euthopiar.engine.WebViewCloudflareBypass.releaseIfIdle() }
         }
         @Suppress("DEPRECATION")
         if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
             runCatching { Coil.imageLoader(applicationContext).memoryCache?.clear() }
+            runCatching { StreamingPlaybackCacheManager.trimMemory(level) }
         }
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
         runCatching { Coil.imageLoader(applicationContext).memoryCache?.clear() }
+        runCatching { StreamingPlaybackCacheManager.trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE) }
         runCatching { AvoRepository.nuvioEngine().trimWarmVmsAsync() }
         runCatching { com.ariful.euthopiar.engine.WebViewCloudflareBypass.releaseIfIdle() }
     }

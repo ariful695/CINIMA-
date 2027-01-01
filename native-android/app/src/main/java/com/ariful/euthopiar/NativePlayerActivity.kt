@@ -55,6 +55,7 @@ import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -67,6 +68,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -79,12 +81,14 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
@@ -137,6 +141,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
@@ -3666,6 +3671,63 @@ class NativePlayerActivity : AppCompatActivity() {
                             } else {
                                 0f
                             }
+                            val bufferedFrac = if (canSeek) {
+                                (uiBufferedPosMs.toFloat() / duration.toFloat()).coerceIn(sliderVal, 1f)
+                            } else {
+                                0f
+                            }
+                            val deltaMs = displayTimeMs - livePos
+                            val deltaLabel = when {
+                                abs(deltaMs) < 1_000L -> "0s"
+                                deltaMs > 0L -> "+${formatPlayerTime(deltaMs)}"
+                                else -> "-${formatPlayerTime(-deltaMs)}"
+                            }
+
+                            // Animated Seekbar Scrubbing Preview Tooltip anchored above thumb
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 42.dp)
+                            ) {
+                                val tooltipW = 122.dp
+                                val maxTravel = (maxWidth - tooltipW).coerceAtLeast(0.dp)
+                                AnimatedVisibility(
+                                    visible = effectiveScrubbing && canSeek,
+                                    enter = fadeIn(tween(110)) + scaleIn(initialScale = 0.86f, animationSpec = tween(140)),
+                                    exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.90f, animationSpec = tween(130)),
+                                    modifier = Modifier.offset(x = maxTravel * sliderVal)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .width(tooltipW)
+                                            .frostedGlass(
+                                                shape = RoundedCornerShape(14.dp),
+                                                baseTint = PlayerGlassColors.GlassElevated,
+                                                sheenTopAlpha = 0.18f,
+                                                borderAlpha = 0.42f,
+                                                highlighted = true
+                                            )
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = formatPlayerTime(displayTimeMs),
+                                            color = Color.White,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontFamily = FontFamily.Monospace
+                                        )
+                                        Text(
+                                            text = deltaLabel,
+                                            color = if (deltaMs >= 0L) Color(0xFF67E8F9) else Color(0xFFFCA5A5),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Monospace
+                                        )
+                                    }
+                                }
+                            }
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -3686,33 +3748,57 @@ class NativePlayerActivity : AppCompatActivity() {
                                         )
                                     )
                                 )
-                                Slider(
-                                    value = sliderVal,
-                                    enabled = canSeek,
-                                    interactionSource = sliderInteractionSource,
-                                    onValueChange = { f ->
-                                        val dur = maxOf(effectiveSeekDurationMs(), duration)
-                                        if (dur > 0L) {
-                                            uiIsScrubbing = true
-                                            uiScrubTargetMs = (f * dur).toLong().coerceIn(0L, dur)
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    // Frosted buffered track bar behind slider
+                                    if (canSeek && bufferedFrac > sliderVal) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 10.dp)
+                                                .height(4.dp)
+                                                .clip(RoundedCornerShape(50))
+                                                .background(Color.White.copy(alpha = 0.12f))
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(bufferedFrac)
+                                                    .fillMaxHeight()
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(Color(0xFF67E8F9).copy(alpha = 0.42f))
+                                            )
                                         }
-                                    },
-                                    onValueChangeFinished = {
-                                        val dur = maxOf(effectiveSeekDurationMs(), duration)
-                                        val targetMs = if (uiScrubTargetMs >= 0L) uiScrubTargetMs else displayTimeMs
-                                        if (dur > 0L) {
-                                            performSeekToPositionMs(targetMs)
-                                        }
-                                        uiIsScrubbing = false
-                                        uiScrubTargetMs = -1L
-                                    },
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = Color.White,
-                                        activeTrackColor = Color.White,
-                                        inactiveTrackColor = Color.White.copy(alpha = 0.24f)
-                                    ),
-                                    modifier = Modifier.weight(1f)
-                                )
+                                    }
+                                    Slider(
+                                        value = sliderVal,
+                                        enabled = canSeek,
+                                        interactionSource = sliderInteractionSource,
+                                        onValueChange = { f ->
+                                            val dur = maxOf(effectiveSeekDurationMs(), duration)
+                                            if (dur > 0L) {
+                                                uiIsScrubbing = true
+                                                uiScrubTargetMs = (f * dur).toLong().coerceIn(0L, dur)
+                                            }
+                                        },
+                                        onValueChangeFinished = {
+                                            val dur = maxOf(effectiveSeekDurationMs(), duration)
+                                            val targetMs = if (uiScrubTargetMs >= 0L) uiScrubTargetMs else displayTimeMs
+                                            if (dur > 0L) {
+                                                performSeekToPositionMs(targetMs)
+                                            }
+                                            uiIsScrubbing = false
+                                            uiScrubTargetMs = -1L
+                                        },
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = Color(0xFF67E8F9),
+                                            activeTrackColor = Color.White,
+                                            inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
                                 Text(
                                     text = formatPlayerTime(duration),
                                     color = PlayerGlassColors.TextSecondary,
@@ -3729,14 +3815,24 @@ class NativePlayerActivity : AppCompatActivity() {
                             }
                         }
 
-                        // Sleek centered row of icon-only smoked-glass action orbs (zero text labels)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically
+                        // Modern Frosted Pill HUD housing smoked-glass action orbs
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
                         ) {
+                            Row(
+                                modifier = Modifier
+                                    .frostedGlass(
+                                        shape = RoundedCornerShape(50),
+                                        baseTint = PlayerGlassColors.GlassBase,
+                                        sheenTopAlpha = 0.14f,
+                                        borderAlpha = 0.26f
+                                    )
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                             if (fallbackUrls.isNotEmpty()) {
                                 GlassIconOrb(
                                     icon = Icons.Rounded.Dns,
@@ -3822,13 +3918,14 @@ class NativePlayerActivity : AppCompatActivity() {
                                     iconSize = 19.dp,
                                     onClick = { uiActiveSheet = "subtitleStyle" }
                                 )
-                                GlassIconOrb(
-                                    icon = Icons.Rounded.Download,
-                                    contentDescription = "Download",
-                                    size = 42.dp,
-                                    iconSize = 19.dp,
-                                    onClick = { openDownloadQualityPicker() }
-                                )
+                                    GlassIconOrb(
+                                        icon = Icons.Rounded.Download,
+                                        contentDescription = "Download",
+                                        size = 42.dp,
+                                        iconSize = 19.dp,
+                                        onClick = { openDownloadQualityPicker() }
+                                    )
+                                }
                             }
                         }
                     }
@@ -4353,6 +4450,54 @@ class NativePlayerActivity : AppCompatActivity() {
                             animationSpec = infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
                             label = "srvDotAlpha"
                         )
+                        var drawerQuery by remember { mutableStateOf("") }
+                        var drawerFilter by remember { mutableStateOf("All") }
+
+                        // Smart preload: warm top 2 direct non-active backup mirrors while drawer is open
+                        LaunchedEffect(options.size, uiCurrentFallbackIdx) {
+                            withContext(Dispatchers.IO) {
+                                options.asSequence()
+                                    .filter { !it.isActive && it.url.startsWith("http", ignoreCase = true) && !it.url.startsWith("stremio-lazy://", ignoreCase = true) }
+                                    .sortedBy { opt ->
+                                        val low = "${opt.title} ${opt.language} ${opt.url}".lowercase(Locale.US)
+                                        when {
+                                            low.contains("hindi") || low.contains("dual") -> 0
+                                            low.contains("720p") -> 1
+                                            else -> 2
+                                        }
+                                    }
+                                    .take(2)
+                                    .forEach { opt ->
+                                        runCatching {
+                                            com.ariful.euthopiar.engine.StreamAcceleratorEngine.prewarmSelectedClickAsync(
+                                                context = this@NativePlayerActivity,
+                                                rawUrl = opt.url
+                                            )
+                                        }
+                                    }
+                            }
+                        }
+
+                        val filteredOptions = remember(options, drawerQuery, drawerFilter) {
+                            val q = drawerQuery.trim().lowercase(Locale.US)
+                            options.filter { opt ->
+                                val hay = "${opt.title} ${opt.language} ${opt.format} ${opt.url}".lowercase(Locale.US)
+                                val filterOk = when (drawerFilter) {
+                                    "Hindi" -> hay.contains("hindi") || hay.contains("dual") || hay.contains("multi audio") || hay.contains("hin")
+                                    "720p" -> hay.contains("720p") || hay.contains("720")
+                                    "Direct" -> opt.format.equals("MP4", true) || opt.format.equals("MKV", true) || opt.url.contains(".mp4", true) || opt.url.contains(".mkv", true)
+                                    else -> true
+                                }
+                                if (!filterOk) return@filter false
+                                if (q.isEmpty()) true else hay.contains(q)
+                            }
+                        }
+
+                        val nextFastOption = remember(options) {
+                            options.firstOrNull { !it.isActive && !it.url.startsWith("stremio-lazy://", ignoreCase = true) }
+                                ?: options.firstOrNull { !it.isActive }
+                        }
+
                         if (isLive) {
                             Row(
                                 modifier = Modifier
@@ -4379,22 +4524,162 @@ class NativePlayerActivity : AppCompatActivity() {
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                        } else if (nextFastOption != null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(Color(0x337C3AED), Color(0x3306B6D4))
+                                        )
+                                    )
+                                    .border(1.dp, Color(0x6622D3EE), RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        onDismiss()
+                                        switchToMirror(nextFastOption.mirrorIndex)
+                                    }
+                                    .padding(horizontal = 11.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Bolt,
+                                    contentDescription = null,
+                                    tint = Color(0xFF67E8F9),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Next Fast: ${nextFastOption.title}",
+                                    color = Color.White,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
+
+                        if (!isLive && options.size > 3) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.White.copy(alpha = 0.07f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                BasicTextField(
+                                    value = drawerQuery,
+                                    onValueChange = { drawerQuery = it },
+                                    singleLine = true,
+                                    cursorBrush = SolidColor(Color(0xFF22D3EE)),
+                                    textStyle = TextStyle(color = Color.White, fontSize = 12.sp),
+                                    modifier = Modifier.weight(1f),
+                                    decorationBox = { inner ->
+                                        if (drawerQuery.isEmpty()) {
+                                            Text("Search ${options.size} servers...", color = Color.White.copy(alpha = 0.42f), fontSize = 11.5.sp)
+                                        }
+                                        inner()
+                                    }
+                                )
+                                if (drawerQuery.isNotEmpty()) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear",
+                                        tint = Color.White.copy(alpha = 0.7f),
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .clickable { drawerQuery = "" }
+                                    )
+                                }
+                            }
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(listOf("All", "Hindi", "720p", "Direct"), key = { it }) { filterName ->
+                                    val active = drawerFilter == filterName
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(
+                                                when {
+                                                    active && filterName == "Hindi" -> Color(0x4410B981)
+                                                    active && filterName == "720p" -> Color(0x4406B6D4)
+                                                    active -> Color.White.copy(alpha = 0.22f)
+                                                    else -> Color.White.copy(alpha = 0.06f)
+                                                }
+                                            )
+                                            .border(
+                                                1.dp,
+                                                when {
+                                                    active && filterName == "Hindi" -> Color(0xFF34D399)
+                                                    active && filterName == "720p" -> Color(0xFF22D3EE)
+                                                    active -> Color.White.copy(alpha = 0.55f)
+                                                    else -> Color.White.copy(alpha = 0.14f)
+                                                },
+                                                RoundedCornerShape(50)
+                                            )
+                                            .clickable { drawerFilter = filterName }
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = filterName,
+                                            color = Color.White,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         LazyColumn(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            itemsIndexed(options) { rowIdx, opt ->
-                                GlassServerOptionRow(
-                                    index = rowIdx,
-                                    option = opt,
-                                    isLiveMode = isLive,
-                                    livePulse = liveServerPulse,
-                                    onClick = {
-                                        onDismiss()
-                                        switchToMirror(opt.mirrorIndex)
+                            if (filteredOptions.isEmpty()) {
+                                item(key = "noFilteredServer") {
+                                    Text(
+                                        text = "No matching servers. Tap All to view all ${options.size}.",
+                                        color = Color.White.copy(alpha = 0.55f),
+                                        fontSize = 11.5.sp,
+                                        modifier = Modifier.padding(vertical = 18.dp, horizontal = 6.dp)
+                                    )
+                                }
+                            } else {
+                                itemsIndexed(
+                                    items = filteredOptions,
+                                    key = { _, opt -> "${opt.mirrorIndex}-${opt.url.hashCode()}" },
+                                    contentType = { _, _ -> "playerServerRow" }
+                                ) { rowIdx, opt ->
+                                    val preloaded = remember(opt.url) {
+                                        StreamingPlaybackCacheManager.hasPreloadedParts(opt.url)
                                     }
-                                )
+                                    GlassServerOptionRow(
+                                        modifier = Modifier.animateItem(
+                                            fadeInSpec = tween(180),
+                                            placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                            fadeOutSpec = tween(120)
+                                        ),
+                                        index = rowIdx,
+                                        option = opt,
+                                        isLiveMode = isLive,
+                                        livePulse = liveServerPulse,
+                                        isPreloaded = preloaded,
+                                        onClick = {
+                                            onDismiss()
+                                            switchToMirror(opt.mirrorIndex)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -4841,19 +5126,28 @@ class NativePlayerActivity : AppCompatActivity() {
         option: ServerOptionUi,
         isLiveMode: Boolean,
         livePulse: Float,
+        isPreloaded: Boolean = false,
+        modifier: Modifier = Modifier,
         onClick: () -> Unit
     ) {
         val alphaAnim = remember { Animatable(0f) }
         val slideAnim = remember { Animatable(24f) }
         LaunchedEffect(Unit) {
-            delay((index.coerceAtMost(8)) * 24L)
-            launch { alphaAnim.animateTo(1f, tween(200, easing = FastOutSlowInEasing)) }
-            launch { slideAnim.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)) }
+            delay((index.coerceAtMost(8)) * 20L)
+            launch { alphaAnim.animateTo(1f, tween(180, easing = FastOutSlowInEasing)) }
+            launch { slideAnim.animateTo(0f, spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow)) }
         }
         val isLazyMirror = option.url.startsWith("stremio-lazy://", ignoreCase = true)
         val fmtLabel = option.format.uppercase().ifBlank { if (isLazyMirror) "FAST RESOLVE" else "STREAM" }
+        val isHindiTag = remember(option.title, option.language) {
+            val low = "${option.title} ${option.language}".lowercase(Locale.US)
+            low.contains("hindi") || low.contains("dual") || low.contains("multi audio")
+        }
+        val is720Tag = remember(option.title, option.url) {
+            "${option.title} ${option.url}".lowercase(Locale.US).contains("720p")
+        }
         Box(
-            modifier = Modifier
+            modifier = modifier
                 .fillMaxWidth()
                 .graphicsLayer {
                     alpha = alphaAnim.value
@@ -4931,17 +5225,51 @@ class NativePlayerActivity : AppCompatActivity() {
                                 fontFamily = FontFamily.Monospace
                             )
                         }
-                        if (option.language.isNotBlank()) {
+                        if (isPreloaded) {
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(5.dp))
-                                    .background(Color(0x2A3B82F6))
-                                    .border(1.dp, Color(0x5560A5FA), RoundedCornerShape(5.dp))
+                                    .background(Color(0x2A06B6D4))
+                                    .border(1.dp, Color(0x5522D3EE), RoundedCornerShape(5.dp))
                                     .padding(horizontal = 5.dp, vertical = 1.5.dp)
                             ) {
                                 Text(
-                                    text = option.language.uppercase(),
-                                    color = Color(0xFF93C5FD),
+                                    text = "READY",
+                                    color = Color(0xFF67E8F9),
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
+                        if (is720Tag) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(Color(0x2806B6D4))
+                                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                            ) {
+                                Text(
+                                    text = "720p",
+                                    color = Color(0xFF67E8F9),
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
+                        if (option.language.isNotBlank() || isHindiTag) {
+                            val badgeText = if (option.language.isNotBlank()) option.language.uppercase() else "HINDI"
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(if (isHindiTag) Color(0x2A10B981) else Color(0x2A3B82F6))
+                                    .border(1.dp, if (isHindiTag) Color(0x5534D399) else Color(0x5560A5FA), RoundedCornerShape(5.dp))
+                                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                            ) {
+                                Text(
+                                    text = badgeText,
+                                    color = if (isHindiTag) Color(0xFF6EE7B7) else Color(0xFF93C5FD),
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     fontFamily = FontFamily.Monospace

@@ -84,7 +84,8 @@ fun HeroCarouselBanner(
     isInWatchlist: (MediaItem) -> Boolean,
     onPlayClick: (MediaItem) -> Unit,
     onDetailsClick: (MediaItem) -> Unit,
-    onToggleWatchlist: (MediaItem) -> Unit
+    onToggleWatchlist: (MediaItem) -> Unit,
+    scrollParallaxProvider: () -> Float = { 0f }
 ) {
     if (slides.isEmpty()) {
         HeroBannerLoadingSkeleton()
@@ -200,11 +201,14 @@ fun HeroCarouselBanner(
                                 ).coerceIn(-1f, 1f)
                             val absOff = kotlin.math.abs(pageOffset)
                             val smoothOff = absOff * absOff * (3f - 2f * absOff)
-                            val sc = 1f + absOff * 0.16f
+                            val vertScroll = scrollParallaxProvider().coerceAtLeast(0f)
+                            val vertRatio = (vertScroll / size.height.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                            val sc = 1f + absOff * 0.16f + vertRatio * 0.08f
                             scaleX = sc
                             scaleY = sc
                             translationX = pageOffset * size.width * 0.09f
-                            alpha = (1f - smoothOff * 0.35f).coerceIn(0.42f, 1f)
+                            translationY = vertScroll * 0.36f
+                            alpha = ((1f - smoothOff * 0.35f) * (1f - vertRatio * 0.45f)).coerceIn(0.32f, 1f)
                         },
                     fallbackContent = {
                         Box(
@@ -234,18 +238,19 @@ fun HeroCarouselBanner(
                 )
         )
 
-        // Seamless bottom fade into VoidBlack
+        // Seamless bottom fade into VoidBlack with subtle ambient horizon glow
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(heroHeight * 0.60f)
+                .height(heroHeight * 0.62f)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
                         listOf(
                             Color.Transparent,
-                            AvoColors.VoidBlack.copy(alpha = 0.55f),
-                            AvoColors.VoidBlack.copy(alpha = 0.90f),
+                            Color(0x24121A32),
+                            AvoColors.VoidBlack.copy(alpha = 0.62f),
+                            AvoColors.VoidBlack.copy(alpha = 0.92f),
                             AvoColors.VoidBlack
                         )
                     )
@@ -447,8 +452,15 @@ fun HeroCarouselBanner(
                         .clip(RoundedCornerShape(50))
                         .background(
                             Brush.horizontalGradient(
-                                listOf(Color.White, Color(0xFFF1F5F9))
+                                listOf(Color.White, Color(0xFFE0F2FE), Color(0xFFF3E8FF))
                             )
+                        )
+                        .border(
+                            1.dp,
+                            Brush.horizontalGradient(
+                                listOf(Color.White.copy(alpha = 0.9f), Color(0xFF67E8F9).copy(alpha = 0.55f))
+                            ),
+                            RoundedCornerShape(50)
                         ),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically

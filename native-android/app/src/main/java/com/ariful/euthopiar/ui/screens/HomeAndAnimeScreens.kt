@@ -501,7 +501,10 @@ fun HomeScreen(
                 isInWatchlist = isInWatchlist,
                 onPlayClick = onQuickPlay,
                 onDetailsClick = onOpenDetails,
-                onToggleWatchlist = onToggleWatchlist
+                onToggleWatchlist = onToggleWatchlist,
+                scrollParallaxProvider = {
+                    if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else 500f
+                }
             )
         }
 
@@ -1309,7 +1312,10 @@ fun AnimeScreen(
                 isInWatchlist = isInWatchlist,
                 onPlayClick = onQuickPlay,
                 onDetailsClick = onOpenDetails,
-                onToggleWatchlist = onToggleWatchlist
+                onToggleWatchlist = onToggleWatchlist,
+                scrollParallaxProvider = {
+                    if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else 500f
+                }
             )
         }
 

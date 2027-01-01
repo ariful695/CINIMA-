@@ -503,6 +503,7 @@ fun SettingsScreen(
     var autoCacheCleanup by remember { mutableStateOf(prefs.getSettingBoolean("auto_cache_cleanup", true)) }
     var maxCacheLimitMb by remember { mutableIntStateOf(prefs.getSettingInt("max_cache_limit_mb", 1024).coerceIn(250, 4096)) }
     var cacheRetentionDays by remember { mutableIntStateOf(prefs.getSettingInt("cache_retention_days", 7)) }
+    var ramCacheLimitMb by remember { mutableIntStateOf(prefs.getSettingInt("ram_cache_limit_mb", 0)) }
     var wifiOnlyDownloads by remember { mutableStateOf(prefs.getSettingBoolean("wifi_only_downloads", true)) }
     var customDownloadDir by remember { mutableStateOf(prefs.getSettingString("custom_download_dir", "")) }
     var downloadQuality by remember { mutableStateOf(prefs.getDownloadQuality()) }
@@ -524,6 +525,16 @@ fun SettingsScreen(
     var customKind by remember { mutableStateOf(ProviderKind.STREMIO) }
     var providerSearch by remember { mutableStateOf("") }
     var providerFilter by remember { mutableStateOf("All") }
+    var hideDeadProviders by remember { mutableStateOf(prefs.getSettingBoolean("hide_dead_providers", true)) }
+    var cachedOfflineIds by remember {
+        mutableStateOf(
+            prefs.getSettingString("cached_offline_provider_ids", "")
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+        )
+    }
     val allProviders = remember(customProviders) {
         DefaultProviders.NUVIO_REPOS + DefaultProviders.STREMIO_ADDONS + customProviders.filterNot { it.kind == ProviderKind.CLOUDSTREAM }
     }
@@ -669,6 +680,12 @@ fun SettingsScreen(
                     providerHealth[p.id] = ProviderHealthEntry(key = p.id, status = "offline", detail = "No response")
                 }
             }
+            val newOfflineIds = providerHealth.entries
+                .filter { it.value.status == "offline" }
+                .map { it.key }
+                .toSet()
+            cachedOfflineIds = newOfflineIds
+            prefs.setSettingString("cached_offline_provider_ids", newOfflineIds.joinToString(","))
             isCheckingProviders = false
         }
     }
@@ -2348,9 +2365,20 @@ fun SettingsScreen(
                             p.description.lowercase().contains(qTrim) ||
                             p.category.lowercase().contains(qTrim)
                     }
-                    val filteredCustom = customProviders.filterNot { it.kind == ProviderKind.CLOUDSTREAM }.filter(::matchesFilter)
-                    val filteredNuvio = DefaultProviders.NUVIO_REPOS.filter(::matchesFilter)
-                    val filteredStremio = DefaultProviders.STREMIO_ADDONS.filter(::matchesFilter)
+                    fun isOfflineProvider(p: ProviderConfig): Boolean {
+                        val live = providerHealth[p.id]?.status
+                        return if (live != null && live != "checking") live == "offline"
+                        else cachedOfflineIds.contains(p.id)
+                    }
+                    val allMatchingCustom = customProviders.filterNot { it.kind == ProviderKind.CLOUDSTREAM }.filter(::matchesFilter)
+                    val allMatchingNuvio = DefaultProviders.NUVIO_REPOS.filter(::matchesFilter)
+                    val allMatchingStremio = DefaultProviders.STREMIO_ADDONS.filter(::matchesFilter)
+                    val hiddenDeadCount = if (hideDeadProviders) {
+                        (allMatchingCustom + allMatchingNuvio + allMatchingStremio).count(::isOfflineProvider)
+                    } else 0
+                    val filteredCustom = if (hideDeadProviders) allMatchingCustom.filterNot(::isOfflineProvider) else allMatchingCustom
+                    val filteredNuvio = if (hideDeadProviders) allMatchingNuvio.filterNot(::isOfflineProvider) else allMatchingNuvio
+                    val filteredStremio = if (hideDeadProviders) allMatchingStremio.filterNot(::isOfflineProvider) else allMatchingStremio
 
                     Column(modifier = Modifier.fillMaxSize()) {
                         EuthopiarSubPageTopBar("Plugins & Scrapers", { route = EuthopiarSettingsRoute.HOME }, controlBgColor, hairlineColor)
@@ -2519,6 +2547,15 @@ fun SettingsScreen(
                                         Icon(Icons.Outlined.Translate, null, tint = AvoColors.Emerald, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(8.dp))
                                         Text("Activate All Hindi, Bengali, English & Anime Providers", color = AvoColors.Emerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    EuthopiarSwitchRow(
+                                        title = "Auto-hide offline repos",
+                                        subtitle = if (hiddenDeadCount > 0) "$hiddenDeadCount offline repo${if (hiddenDeadCount == 1) "" else "s"} hidden from list" else "Hides dead repos after health checks",
+                                        checked = hideDeadProviders,
+                                        accent = accent
+                                    ) { enabled ->
+                                        hideDeadProviders = enabled
+                                        prefs.setSettingBoolean("hide_dead_providers", enabled)
                                     }
                                 }
                             }
@@ -2893,6 +2930,29 @@ fun SettingsScreen(
                                     maxCacheLimitMb = m
                                     prefs.setSettingInt("max_cache_limit_mb", m)
                                     com.ariful.euthopiar.player.StreamingPlaybackCacheManager.runMaintenanceCleanup(context, autoCacheCleanup, cacheRetentionDays, m)
+                                }
+                            )
+                            EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
+                            val ramUsedMb = (com.ariful.euthopiar.player.StreamingPlaybackCacheManager.getRamCacheUsedBytes() / (1024.0 * 1024.0))
+                            val ramMaxMb = (com.ariful.euthopiar.player.StreamingPlaybackCacheManager.getRamCacheMaxBytes() / (1024 * 1024))
+                            Text(
+                                "RAM stream buffer limit: ${if (ramCacheLimitMb <= 0) "Auto (${ramMaxMb} MB)" else "$ramCacheLimitMb MB"} · Used ${DecimalFormat("0.0").format(ramUsedMb)} MB",
+                                color = Color.White,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            EuthopiarChoiceGrid(
+                                options = listOf("0", "12", "24", "36"),
+                                labels = mapOf("0" to "Auto", "12" to "12 MB", "24" to "24 MB", "36" to "36 MB"),
+                                selected = ramCacheLimitMb.toString(),
+                                accent = accent,
+                                controlBg = controlBgColor,
+                                hairline = hairlineColor,
+                                onSelect = {
+                                    val cap = it.toIntOrNull() ?: 0
+                                    ramCacheLimitMb = cap
+                                    prefs.setSettingInt("ram_cache_limit_mb", cap)
+                                    com.ariful.euthopiar.player.StreamingPlaybackCacheManager.setRamCacheCapMb(cap)
                                 }
                             )
                             EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)

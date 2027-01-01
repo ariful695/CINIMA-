@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -50,6 +51,7 @@ import com.ariful.euthopiar.data.CuratedCatalog
 import com.ariful.euthopiar.data.MediaItem
 import com.ariful.euthopiar.ui.components.PosterMediaCard
 import com.ariful.euthopiar.ui.components.ShimmerBox
+import com.ariful.euthopiar.ui.components.preloadPosterBatch
 import com.ariful.euthopiar.ui.components.rubberPageOverscroll
 import com.ariful.euthopiar.ui.theme.AvoColors
 import com.ariful.euthopiar.ui.theme.LocalAccentColor
@@ -99,6 +101,38 @@ private val KNOWN_FRANCHISE_ROOTS = listOf(
     "golmaal" to "Golmaal",
     "singham" to "Singham",
     "dhoom" to "Dhoom"
+)
+
+private val ANIME_SEARCH_ALIASES = mapOf(
+    "doremon" to "doraemon",
+    "doremom" to "doraemon",
+    "nobita" to "doraemon",
+    "shizuka" to "doraemon",
+    "shinchan" to "shin chan",
+    "sinchan" to "shin chan",
+    "pokemon" to "pokémon",
+    "aot" to "attack on titan",
+    "jjk" to "jujutsu kaisen",
+    "mha" to "my hero academia",
+    "bnha" to "my hero academia",
+    "ds" to "demon slayer",
+    "opm" to "one punch man",
+    "dbz" to "dragon ball z",
+    "hxh" to "hunter x hunter",
+    "fmab" to "fullmetal alchemist",
+    "tokyoghoul" to "tokyo ghoul",
+    "csm" to "chainsaw man"
+)
+
+private val QUICK_ANIME_DISCOVERY_CHIPS = listOf(
+    "Doraemon",
+    "Shin-chan",
+    "Naruto",
+    "One Piece",
+    "Solo Leveling",
+    "Demon Slayer",
+    "Jujutsu Kaisen",
+    "Dragon Ball"
 )
 
 private fun isAnimeSearchItem(item: MediaItem): Boolean =
@@ -151,6 +185,7 @@ fun SearchScreen(
     onToggleWatchlist: (MediaItem) -> Unit
 ) {
     val accent = LocalAccentColor.current
+    val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     var typeFilter by remember { mutableStateOf("all") }
     var selectedGenreId by remember { mutableStateOf<Int?>(null) }
@@ -171,6 +206,7 @@ fun SearchScreen(
                 rawResults = cached
                 items = applySearchTypeFilter(cached, typeFilter)
                 isLoading = false
+                preloadPosterBatch(context, items, limit = 24)
                 return@LaunchedEffect
             }
             // Instant local filter preview while debounce waits
@@ -180,9 +216,17 @@ fun SearchScreen(
                     items = applySearchTypeFilter(localHits, typeFilter)
                 }
             }
-            delay(180L)
+            delay(150L)
             isLoading = items.isEmpty()
-            val found = repository.searchMulti(clean)
+            val primaryFound = repository.searchMulti(clean)
+            val aliasTarget = ANIME_SEARCH_ALIASES[cacheKey.replace("-", "").replace(" ", "")]
+                ?: ANIME_SEARCH_ALIASES.entries.firstOrNull { cacheKey.contains(it.key) }?.value
+            val found = if (aliasTarget != null && !aliasTarget.equals(clean, ignoreCase = true)) {
+                val aliasFound = repository.searchMulti(aliasTarget)
+                (aliasFound + primaryFound).distinctBy { "${it.mediaType.value}-${it.id}" }
+            } else {
+                primaryFound
+            }
             searchMemoryCache[cacheKey] = found to System.currentTimeMillis()
             while (searchMemoryCache.size > 40) {
                 val oldestKey = searchMemoryCache.entries.minByOrNull { it.value.second }?.key ?: break
@@ -190,6 +234,7 @@ fun SearchScreen(
             }
             rawResults = found
             items = applySearchTypeFilter(found, typeFilter)
+            preloadPosterBatch(context, items, limit = 24)
             onAddRecentSearch(clean)
             isLoading = false
         } else if (typeFilter != "all" || selectedGenreId != null) {
@@ -223,6 +268,7 @@ fun SearchScreen(
             discoverMemoryCache[dKey] = found to System.currentTimeMillis()
             rawResults = found
             items = applySearchTypeFilter(found, typeFilter).ifEmpty { found }
+            preloadPosterBatch(context, items, limit = 24)
             isLoading = false
         } else {
             val cached = discoverMemoryCache["trending_today"]?.takeIf { now - it.second < cacheTtlMs }?.first
@@ -230,6 +276,7 @@ fun SearchScreen(
                 rawResults = cached
                 items = cached
                 isLoading = false
+                preloadPosterBatch(context, items, limit = 24)
                 return@LaunchedEffect
             }
             isLoading = true
@@ -237,6 +284,7 @@ fun SearchScreen(
             discoverMemoryCache["trending_today"] = found to System.currentTimeMillis()
             rawResults = found
             items = found
+            preloadPosterBatch(context, items, limit = 24)
             isLoading = false
         }
     }
@@ -436,6 +484,28 @@ fun SearchScreen(
                             ) {
                                 Icon(Icons.Rounded.History, null, tint = AvoColors.TextSecondary, modifier = Modifier.size(13.dp))
                                 Text(term, color = Color.White, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+
+                // Quick Anime & Cartoon Discovery Chips
+                if (query.isBlank()) {
+                    Text("Popular Anime & Cartoons", color = AvoColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(QUICK_ANIME_DISCOVERY_CHIPS, key = { "qa-$it" }) { animeTitle ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color(0x287C3AED))
+                                    .border(1.dp, Color(0x66A78BFA), RoundedCornerShape(50))
+                                    .clickable {
+                                        typeFilter = "all"
+                                        query = animeTitle
+                                    }
+                                    .padding(horizontal = 13.dp, vertical = 6.dp)
+                            ) {
+                                Text(animeTitle, color = Color(0xFFDDD6FE), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }

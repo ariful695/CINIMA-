@@ -111,6 +111,45 @@ object StreamingPlaybackCacheManager {
     }
 
     @Volatile
+    private var activeRamCacheCapBytes: Int = FAST_RAM_CACHE_MAX_BYTES
+
+    fun getRamCacheMaxBytes(): Int = activeRamCacheCapBytes
+
+    fun getRamCacheUsedBytes(): Int = runCatching { fastRamSlices.size().coerceAtLeast(0) }.getOrDefault(0)
+
+    /**
+     * Dynamically adjusts the in-memory stream buffer limit (0 = Auto based on device heap).
+     */
+    fun setRamCacheCapMb(capMb: Int) {
+        val targetBytes = if (capMb <= 0) {
+            FAST_RAM_CACHE_MAX_BYTES
+        } else {
+            capMb.coerceIn(8, 48) * 1024 * 1024
+        }
+        activeRamCacheCapBytes = targetBytes
+        runCatching { fastRamSlices.resize(targetBytes) }
+    }
+
+    /**
+     * Trims RAM stream slices and stale prewarm tracking maps under OS memory pressure.
+     */
+    fun trimMemory(level: Int) {
+        val now = System.currentTimeMillis()
+        recentPrewarms.entries.removeIf { now - it.value > 120_000L }
+        recentMomentPrefetches.entries.removeIf { now - it.value.second > 120_000L }
+        @Suppress("DEPRECATION")
+        when {
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE ||
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> {
+                runCatching { fastRamSlices.evictAll() }
+            }
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
+                runCatching { fastRamSlices.trimToSize((activeRamCacheCapBytes / 2).coerceAtLeast(4 * 1024 * 1024)) }
+            }
+        }
+    }
+
+    @Volatile
     var isActivePlaybackStreaming: Boolean = false
         private set
 
@@ -1280,25 +1319,42 @@ object StreamingPlaybackCacheManager {
             runCatching {
                 val now = System.currentTimeMillis()
                 val cutoffMs = now - (retentionDays.coerceIn(1, 90) * 24L * 60L * 60L * 1000L)
+                val nuvioCutoffMs = now - (retentionDays.coerceIn(1, 30) * 24L * 60L * 60L * 1000L)
                 val targetDirs = listOf("image_cache", "http_cache", "stream_cache")
                     .map { File(appCtx.cacheDir, it) }
                     .filter { it.exists() && it.isDirectory }
 
                 // 1) Delete expired files older than retentionDays (never touch SimpleCache db/index files)
                 val candidateFiles = mutableListOf<File>()
+                val imageFiles = mutableListOf<File>()
                 targetDirs.forEach { dir ->
                     dir.walkBottomUp().forEach { f ->
                         if (f.isFile && !f.name.endsWith(".uid") && !f.name.endsWith(".exi") && !f.name.endsWith(".db")) {
-                            if (f.lastModified() in 1L until cutoffMs && dir.name != "stream_cache") {
+                            if (dir.name == "stream_cache") return@forEach
+                            if (f.lastModified() in 1L until cutoffMs) {
                                 runCatching { f.delete() }
-                            } else if (dir.name != "stream_cache") {
+                            } else if (dir.name == "image_cache") {
+                                imageFiles.add(f)
+                            } else {
                                 candidateFiles.add(f)
                             }
                         }
                     }
                 }
 
-                // 2) Enforce max cache limit across non-SimpleCache temp directories (oldest first)
+                // 1b) Prune stale Nuvio JS cache files & abandoned P2P temp folders
+                listOf("nuvio_cache", "p2p_cache", "torrent_cache", "p2p_temp")
+                    .map { File(appCtx.cacheDir, it) }
+                    .filter { it.exists() && it.isDirectory }
+                    .forEach { dir ->
+                        dir.walkBottomUp().forEach { f ->
+                            if (f.isFile && f.lastModified() in 1L until nuvioCutoffMs) {
+                                runCatching { f.delete() }
+                            }
+                        }
+                    }
+
+                // 2) Enforce max cache limit across http_cache (oldest first)
                 var totalBytes = candidateFiles.sumOf { it.length().coerceAtLeast(0L) }
                 if (totalBytes > maxBytes) {
                     candidateFiles.sortedBy { it.lastModified() }.forEach { f ->
@@ -1309,6 +1365,23 @@ object StreamingPlaybackCacheManager {
                         }
                     }
                 }
+
+                // 3) Keep poster image cache fast but bounded at 250 MB (or maxBytes if smaller)
+                val imageCapBytes = minOf(maxBytes, 250L * 1024L * 1024L)
+                var imgTotalBytes = imageFiles.sumOf { it.length().coerceAtLeast(0L) }
+                if (imgTotalBytes > imageCapBytes) {
+                    imageFiles.sortedBy { it.lastModified() }.forEach { f ->
+                        if (imgTotalBytes <= imageCapBytes) return@forEach
+                        val len = f.length().coerceAtLeast(0L)
+                        if (runCatching { f.delete() }.getOrDefault(false)) {
+                            imgTotalBytes -= len
+                        }
+                    }
+                }
+
+                // 4) Prune stale RAM prewarm tracking maps
+                recentPrewarms.entries.removeIf { now - it.value > 180_000L }
+                recentMomentPrefetches.entries.removeIf { now - it.value.second > 180_000L }
             }
         }
     }

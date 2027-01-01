@@ -28,7 +28,9 @@ data class AvoThemePalette(
     val fillStrong: Color,
     val textPrimary: Color,
     val textSecondary: Color,
-    val textMuted: Color
+    val textMuted: Color,
+    val glowPrimary: Color = Color(0xFF7C3AED),
+    val glowSecondary: Color = Color(0xFF22D3EE)
 )
 
 private val DefaultAvoPalette = AvoThemePalette(
@@ -37,13 +39,15 @@ private val DefaultAvoPalette = AvoThemePalette(
     card = Color(0xB3141821),
     tile = Color(0x9E1B202C),
     dock = Color(0xCC0C0F16),
-    border = Color(0x2EFFFFFF),
-    borderStrong = Color(0x52FFFFFF),
+    border = Color(0x34FFFFFF),
+    borderStrong = Color(0x5CFFFFFF),
     fill = Color(0x16FFFFFF),
     fillStrong = Color(0x2AFFFFFF),
     textPrimary = Color(0xFFF8FAFC),
     textSecondary = Color(0xFFB4BCCB),
-    textMuted = Color(0xFF7B8598)
+    textMuted = Color(0xFF7B8598),
+    glowPrimary = Color(0xFF7C3AED),
+    glowSecondary = Color(0xFF22D3EE)
 )
 val LocalAvoThemePalette = compositionLocalOf { DefaultAvoPalette }
 
@@ -66,6 +70,8 @@ object AvoColors {
     val GlassWhite = Color(0xFFF1F5F9)
     val GlassFrost = Color(0x33FFFFFF)
     val GlassHighlight = Color(0x66FFFFFF)
+    val AmbientViolet = Color(0xFF8B5CF6)
+    val AmbientCyan = Color(0xFF22D3EE)
     val ImdbYellow = Color(0xFFF5C518)
     val Emerald = Color(0xFF34D399)
 
