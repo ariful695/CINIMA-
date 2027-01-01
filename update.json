@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.439",
-  "latestVersionCode": 439,
+  "latestVersion": "1.2.440",
+  "latestVersionCode": 440,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.439-439/AVOPLAY.apk",
-  "sha256": "73574272a445044e4c8476743c3ad1ea426f7bbf6fbdaba57b3d22f697c21a62",
-  "fileSizeBytes": 49879692,
-  "releaseNotes": "• fix(search): correct anime genre filtering and trending fetch\n• feat: add pinned favorites and cloudflare bypass init\n• refactor: optimize network resource limits and stream probing",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.440-440/AVOPLAY.apk",
+  "sha256": "7e8e5b2c2ebca6cca438246cfd2f27ece382255d359e3f5ac5a4586a30a5a6b8",
+  "fileSizeBytes": 49903220,
+  "releaseNotes": "• feat(player): add fallback outro skipping, crash history, and episode watch state tracking\n• fix(search): correct anime genre filtering and trending fetch\n• feat: add pinned favorites and cloudflare bypass init",
   "forceUpdate": false,
-  "updatedAt": "2026-12-31T17:04:00.059Z"
+  "updatedAt": "2027-01-01T03:12:58.461Z"
 }
