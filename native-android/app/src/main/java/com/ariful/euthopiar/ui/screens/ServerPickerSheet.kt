@@ -194,6 +194,7 @@ fun ServerPickerSheet(
     var refreshSeed by remember(target) { mutableIntStateOf(0) }
     var preloadedRefreshTick by remember(target) { mutableIntStateOf(0) }
     val multiPartPrewarmed = remember(target, refreshSeed) { ConcurrentHashMap.newKeySet<String>() }
+    val launchDispatched = remember(target) { AtomicBoolean(false) }
 
     LaunchedEffect(target, refreshSeed) {
         val forceRefresh = refreshSeed > 0
@@ -344,7 +345,7 @@ fun ServerPickerSheet(
             }
         } catch (c: CancellationException) {
             throw c
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             lastResolveError = e.message?.takeIf { it.isNotBlank() }?.take(140)
                 ?: "Unable to reach streaming providers."
         } finally {
@@ -892,7 +893,9 @@ fun ServerPickerSheet(
                                     )
                                 }
                                 if (isSelected) {
-                                    onSelectStream(src, sources, subtitles)
+                                    if (launchDispatched.compareAndSet(false, true)) {
+                                        onSelectStream(src, sources, subtitles)
+                                    }
                                 } else {
                                     selectedSourceKey = itemKey
                                 }
@@ -1001,7 +1004,9 @@ fun ServerPickerSheet(
                                 resumeMs = target.effectiveInitialTimeMs
                             )
                         }
-                        onSelectStream(chosen, sources, subtitles)
+                        if (launchDispatched.compareAndSet(false, true)) {
+                            onSelectStream(chosen, sources, subtitles)
+                        }
                     },
                 contentAlignment = Alignment.Center
             ) {

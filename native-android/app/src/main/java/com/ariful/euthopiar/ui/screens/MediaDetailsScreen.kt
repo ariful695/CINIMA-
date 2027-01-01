@@ -336,11 +336,15 @@ fun MediaDetailsScreen(
             season = primaryPlayTarget.seasonNumber,
             episode = primaryPlayTarget.episodeNumber
         )
-        triggerAutoplayPrefetch(
-            repository = repository,
-            target = primaryPlayTarget,
-            preferredQuality = preferredQuality
-        )
+        val isLowRamPrefetch = android.os.Build.SUPPORTED_64_BIT_ABIS.isEmpty() ||
+            ((context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)?.isLowRamDevice == true)
+        if (!isLowRamPrefetch) {
+            triggerAutoplayPrefetch(
+                repository = repository,
+                target = primaryPlayTarget,
+                preferredQuality = preferredQuality
+            )
+        }
     }
 
     Box(

@@ -1020,7 +1020,7 @@ private fun AvoPlayNativeApp(
         }
         try {
             context.startActivity(intent)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             Toast.makeText(context, "Unable to open video player.", Toast.LENGTH_SHORT).show()
         }
     }

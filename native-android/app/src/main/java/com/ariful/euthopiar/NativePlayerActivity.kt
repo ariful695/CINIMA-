@@ -607,22 +607,24 @@ class NativePlayerActivity : AppCompatActivity() {
             val currentBuffered = active.bufferedPosition.coerceAtLeast(0L)
             val bufferedGrew = currentBuffered > lastBufferedSnapshotMs + 500L
             val isNetworkActive = hasPlayedCurrentServer && StreamingPlaybackCacheManager.isActivelyReceivingBytes(3_000L)
-            val hasBackup = currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)
-            // Strict 3-second auto-skip before first frame when another mirror is ready
+            val hasBackup = !respectUserSelection && currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)
+            // Only auto-skip slow auto-selected mirrors before first frame renders; never yank a user-chosen or already-playing server prematurely.
             if (!isLive && !hasPlayedCurrentServer && hasBackup) {
                 com.ariful.euthopiar.engine.StreamAcceleratorEngine.recordPlaybackOutcome(activeUrl, success = false)
                 advanceToNextFallbackOrError("Slow mirror · switched automatically")
                 return@Runnable
             }
+            val anyBackupForRecovery = currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)
             val maxExtensions = when {
-                hasPlayedCurrentServer && hasBackup -> 2
-                hasPlayedCurrentServer -> 4
-                else -> 1
+                hasPlayedCurrentServer && anyBackupForRecovery -> 3
+                hasPlayedCurrentServer -> 5
+                respectUserSelection -> 3
+                else -> 2
             }
             if ((bufferedGrew || isNetworkActive) && bufferingExtensionCount < maxExtensions) {
                 lastBufferedSnapshotMs = currentBuffered
                 bufferingExtensionCount++
-                uiHandler.postDelayed(bufferingTimeout, if (hasPlayedCurrentServer) 5_500L else 3_000L)
+                uiHandler.postDelayed(bufferingTimeout, if (hasPlayedCurrentServer) 6_000L else 4_500L)
                 return@Runnable
             }
             val preserved = capturePreservedPositionMs()
@@ -1035,14 +1037,6 @@ class NativePlayerActivity : AppCompatActivity() {
                     }
                     if (runtimeMin > 0) {
                         expectedRuntimeMs = runtimeMin * 60_000L
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                val activeExo = player
-                                if (activeExo != null && activeExo.playbackState == Player.STATE_READY) {
-                                    checkWrongDurationOrFailover(activeExo)
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -6135,6 +6129,8 @@ class NativePlayerActivity : AppCompatActivity() {
         val activeNowForDur = currentActiveUrl()
         if (isLive ||
             isOfflinePlayback ||
+            respectUserSelection ||
+            hasPlayedCurrentServer ||
             isLocalOfflineUrl(activeNowForDur) ||
             activeNowForDur.contains("127.0.0.1:", true) ||
             remuxBaseOffsetMs != 0L ||
@@ -6145,25 +6141,18 @@ class NativePlayerActivity : AppCompatActivity() {
             return false
         }
         val isMovieTarget = MediaType.from(mediaTypeRaw) == MediaType.MOVIE
-        val isAnimeTarget = AvoRepository.isLikelyAnimeTarget(
-            intent.getIntegerArrayListExtra("EXTRA_GENRE_IDS")?.toList().orEmpty(),
-            intent.getStringExtra("EXTRA_ORIGINAL_LANGUAGE"),
-            mediaTitle.ifBlank { streamTitle }
-        )
         val expMs = expectedRuntimeMs
+        // Only auto-skip unmistakably bogus clips/trailers on auto-selected mirrors;
+        // never abort real movies/OVAs/specials just because TMDB runtime metadata disagrees.
         val isWrongDuration = if (isMovieTarget) {
             when {
-                expMs >= 45 * 60_000L -> kotlin.math.abs(rawExoDur - expMs) > maxOf(15 * 60_000L, (expMs * 0.18).toLong())
-                expMs > 0L -> rawExoDur < (expMs * 0.70).toLong() || rawExoDur > (expMs * 1.40).toLong()
-                else -> rawExoDur < if (isAnimeTarget) 35 * 60_000L else 65 * 60_000L
+                expMs >= 45 * 60_000L -> rawExoDur < 4 * 60_000L
+                else -> rawExoDur < 3 * 60_000L
             }
         } else {
             when {
-                expMs >= 10 * 60_000L ->
-                    rawExoDur < maxOf(4 * 60_000L, (expMs * 0.50).toLong()) ||
-                        rawExoDur > maxOf(if (isAnimeTarget) 42 * 60_000L else 52 * 60_000L, (expMs * 1.70).toLong())
-                else ->
-                    rawExoDur < 5 * 60_000L || rawExoDur > 90 * 60_000L
+                expMs >= 10 * 60_000L -> rawExoDur < 90_000L
+                else -> rawExoDur < 60_000L
             }
         }
         if (!isWrongDuration) return false
@@ -6171,18 +6160,10 @@ class NativePlayerActivity : AppCompatActivity() {
         uiHandler.removeCallbacks(bufferingTimeout)
         recordServerResult(currentActiveUrl(), false)
         if (currentFallbackIdx + 1 < fallbackUrls.size) {
-            advanceToNextFallbackOrError("Skipped wrong duration video (${rawExoDur / 60_000L}m)")
+            advanceToNextFallbackOrError("Skipped clip/trailer (${rawExoDur / 60_000L}m)")
             return true
         }
-        uiIsBuffering = false
-        val expectedSuffix = if (expMs > 0L) " (expected ~${expMs / 60_000L}m)" else ""
-        uiErrorMsg = if (isMovieTarget) {
-            "Returned video is ${rawExoDur / 60_000L}m$expectedSuffix — wrong movie mirror. Switch servers."
-        } else {
-            "Returned episode is ${rawExoDur / 60_000L}m$expectedSuffix — wrong episode/movie mirror. Switch servers."
-        }
-        exo.stop()
-        return true
+        return false
     }
 
     private fun ensurePlayerInitialized(): ExoPlayer {
@@ -6310,19 +6291,20 @@ class NativePlayerActivity : AppCompatActivity() {
                         val isCloudTranscode = uiTranscodeQuality != null || activeNow.contains("quality=", true)
                         val isSeekingOrResuming = !isLive && (pendingInitialResumeMs >= 4_000L || activeSeekPendingMs >= 4_000L)
                         val hasAnyBackupMirror = currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)
-                        val isInitialStartupWithBackup = !isLive && !hasPlayedCurrentServer && hasAnyBackupMirror && !isSeekingOrResuming && !isCloudTranscode
+                        val isInitialStartupWithBackup = !isLive && !hasPlayedCurrentServer && !respectUserSelection && hasAnyBackupMirror && !isSeekingOrResuming && !isCloudTranscode
                         val stallTimeoutMs = when {
-                            isInitialStartupWithBackup -> 3_000L
-                            isLive && isProxyOrRemux -> 12_000L
-                            isLive -> 8_000L
+                            isInitialStartupWithBackup -> 6_500L
+                            isLive && isProxyOrRemux -> 14_000L
+                            isLive -> 10_000L
                             isLocalProxy -> 26_000L
                             isCloudTranscode -> 22_000L
-                            !isLive && hasPlayedCurrentServer -> 18_000L
-                            hasBackup && isProxyOrRemux -> 10_000L
-                            hasBackup && isSeekingOrResuming -> 10_000L
-                            hasBackup -> 6_500L
+                            !isLive && hasPlayedCurrentServer -> 20_000L
+                            respectUserSelection -> 14_000L
+                            hasBackup && isProxyOrRemux -> 12_000L
+                            hasBackup && isSeekingOrResuming -> 12_000L
+                            hasBackup -> 8_500L
                             isSeekingOrResuming -> 15_000L
-                            else -> 12_000L
+                            else -> 14_000L
                         }
                         uiHandler.postDelayed(bufferingTimeout, stallTimeoutMs)
                         uiIsBuffering = true
@@ -6440,8 +6422,19 @@ class NativePlayerActivity : AppCompatActivity() {
                 refreshActiveVideoQualityMetrics()
             }
 
+            override fun onRenderedFirstFrame() {
+                hasPlayedCurrentServer = true
+                inPlaceReconnectCount = 0
+                bufferingExtensionCount = 0
+                uiHandler.removeCallbacks(bufferingTimeout)
+                uiIsBuffering = false
+                uiErrorMsg = null
+                recordServerResult(currentActiveUrl(), true, (System.currentTimeMillis() - activeServerStartedAt).coerceAtLeast(1L))
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 uiHandler.removeCallbacks(bufferingTimeout)
+                if (isFinishing || isDestroyed) return
                 handleRecoverableOrFailoverError(error)
             }
         })
@@ -6745,6 +6738,7 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     private fun handleRecoverableOrFailoverError(error: PlaybackException) {
+        if (isFinishing || isDestroyed) return
         val activeUrlForTranscodeCheck = currentActiveUrl()
         if (isOfflinePlayback || isLocalOfflineUrl(activeUrlForTranscodeCheck)) {
             showPlaybackError("Unable to play this offline video. ${formatPlaybackErrorDetail(error)}")
@@ -7363,7 +7357,9 @@ class NativePlayerActivity : AppCompatActivity() {
     }
 
     private fun startPlaybackUrl(rawUrl: String) {
+        if (isFinishing || isDestroyed) return
         val exo = player ?: return
+        uiHandler.removeCallbacks(bufferingTimeout)
         uiIsBuffering = true
         uiErrorMsg = null
         triedUrls.add(rawUrl)
@@ -7480,20 +7476,22 @@ class NativePlayerActivity : AppCompatActivity() {
                 null
             }
 
-            val isDashStream = effectiveUrl.contains(".mpd", true) ||
-                forcedMimeOverride == MimeTypes.APPLICATION_MPD ||
-                streamFormatHint.equals("dash", true)
-            val isHlsStream = isSegmentedStream && !isDashStream &&
-                (effectiveUrl.contains(".m3u8", true) ||
-                    effectiveUrl.contains("chunklist", true) ||
-                    isDisguisedSegmented ||
-                    forcedMimeOverride == MimeTypes.APPLICATION_M3U8 ||
-                    streamFormatHint.equals("hls", true))
+            val isDashStream = forcedMimeOverride == MimeTypes.APPLICATION_MPD ||
+                (forcedMimeOverride == null && (effectiveUrl.contains(".mpd", true) || streamFormatHint.equals("dash", true)))
+            val isExplicitHls = forcedMimeOverride == MimeTypes.APPLICATION_M3U8 ||
+                (forcedMimeOverride == null && !isDashStream && !isDisguisedSegmented && !isRemuxProxy &&
+                    (effectiveUrl.contains(".m3u8", true) ||
+                        effectiveUrl.contains("chunklist", true) ||
+                        streamFormatHint.equals("hls", true)))
 
-            val mediaSource = if (dsFactory != null && isHlsStream && drm == null) {
-                HlsMediaSource.Factory(dsFactory)
-                    .setAllowChunklessPreparation(true)
-                    .createMediaSource(mediaItem)
+            val mediaSource = if (dsFactory != null && isExplicitHls && drm == null) {
+                runCatching {
+                    HlsMediaSource.Factory(dsFactory)
+                        .setAllowChunklessPreparation(true)
+                        .createMediaSource(mediaItem)
+                }.getOrElse {
+                    sourceFactory?.createMediaSource(mediaItem)
+                }
             } else {
                 sourceFactory?.createMediaSource(mediaItem)
             }

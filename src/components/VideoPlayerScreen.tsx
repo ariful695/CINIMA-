@@ -489,12 +489,14 @@ function selectMostCompatibleSource(
       score -= 55;
     }
 
-    // 6. Quality tier hint
+    // 6. Fast-first quality hint (never force heavy 4K/2160p over smooth 720p/1080p streams)
     const qual = (s.quality || '').toLowerCase();
-    if (qual.includes('1080') || qual.includes('master') || qual.includes('hd')) {
-      score += 20;
-    } else if (qual.includes('720')) {
-      score += 10;
+    const is4k = qual.includes('4k') || qual.includes('2160') || qual.includes('uhd');
+    const sizeGbHint = parseSizeGb(s.sizeLabel);
+    if (is4k && (sizeGbHint === null || sizeGbHint > 2.5)) {
+      score -= 140;
+    } else if (qual.includes('1080') || qual.includes('720') || qual.includes('master') || qual.includes('hd')) {
+      score += 15;
     }
 
     return { source: s, score };

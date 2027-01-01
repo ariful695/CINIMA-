@@ -312,11 +312,8 @@ internal fun isFastDirectShowcaseSource(source: StreamSource): Boolean {
         hay.contains("7cloud") ||
         hay.contains("7 clouds") ||
         hay.contains("sevenclouds") ||
-        hay.contains("4khdhub") ||
-        hay.contains("hdhub") ||
         hay.contains("movies4u") ||
         hay.contains("moviesdrive") ||
-        hay.contains("uhdmovies") ||
         hay.contains("vegamovies") ||
         hay.contains("desiflix") ||
         hay.contains("castle") ||
@@ -360,19 +357,32 @@ private fun scoreServerChoice(
     }
     val prefQ = preferredQuality.lowercase()
     val srcQ = source.quality.lowercase()
+    val metaHay = "${source.label} ${source.quality} ${source.note.orEmpty()} ${source.url}".lowercase()
+    val is4kOrUhd = srcQ.contains("4k") || srcQ.contains("2160") || metaHay.contains("2160p") || metaHay.contains("uhd") || metaHay.contains("bdremux")
+    val userWants4k = prefQ.contains("4k") || prefQ.contains("2160")
+    if (is4kOrUhd && !userWants4k) {
+        score -= 450
+    } else if (metaHay.contains("remux") && !userWants4k) {
+        score -= 320
+    }
+    val sizeGb = parseSizeGb(source.sizeLabel) ?: parseSizeGb(source.label)
+    if (!hls && sizeGb != null) {
+        when {
+            sizeGb <= 1.8 -> score += 160
+            sizeGb > 6.0 -> score -= 280
+            sizeGb > 3.5 -> score -= 140
+        }
+    }
     if (prefQ.isNotBlank() && prefQ != "auto") {
-        val qualityMatched = (prefQ.contains("4k") || prefQ.contains("2160")) && (srcQ.contains("4k") || srcQ.contains("2160")) ||
+        val qualityMatched = (userWants4k && is4kOrUhd) ||
             prefQ.contains("1080") && srcQ.contains("1080") ||
             prefQ.contains("720") && srcQ.contains("720") ||
             prefQ.contains("480") && srcQ.contains("480") ||
             prefQ.contains("360") && srcQ.contains("360")
-        if (qualityMatched) score += 320
+        if (qualityMatched) score += 80
     }
     val words = targetTitle.lowercase().replace(NON_ALNUM_SPACE_REGEX, " ").split(WHITESPACE_SPLIT_REGEX).filter { it.length >= 3 }
     if (words.isNotEmpty() && words.all { source.label.lowercase().contains(it) }) score += 120
-    if (prefQ.isNotBlank() && prefQ != "auto") {
-        score += websiteQualityRank(source.quality) * 20
-    }
     return score
 }
 
@@ -410,6 +420,32 @@ private fun autoplayTier(source: StreamSource): Int {
     }
 }
 
+private fun fastQualityWeightPenalty(source: StreamSource, preferredQuality: String): Int {
+    val prefQ = preferredQuality.lowercase()
+    val userWants4k = prefQ.contains("4k") || prefQ.contains("2160")
+    val srcQ = source.quality.lowercase()
+    val lowUrl = source.url.lowercase()
+    val fmt = source.format.lowercase()
+    val hay = "${source.label} ${source.quality} ${source.note.orEmpty()} $lowUrl"
+    val isSegmented = fmt == "hls" || fmt == "dash" || lowUrl.contains(".m3u8") || lowUrl.contains(".mpd") || lowUrl.contains("chunklist")
+    val is4k = srcQ.contains("4k") || srcQ.contains("2160") || hay.contains("2160p") || hay.contains("uhd")
+    val isRemuxOrHeavy = hay.contains("remux") || hay.contains("truehd") || hay.contains("dts-hd")
+    val gb = parseSizeGb(source.sizeLabel) ?: parseSizeGb(source.label)
+    return when {
+        is4k && !userWants4k -> 2
+        isRemuxOrHeavy && !userWants4k -> 2
+        !isSegmented && gb != null && gb > 3.5 -> 2
+        !isSegmented && (fmt == "mkv" || lowUrl.contains(".mkv")) && (gb == null || gb > 1.8) -> 1
+        !isSegmented && gb != null && gb > 2.2 -> 1
+        else -> 0
+    }
+}
+
+private fun latencyBucketMs(source: StreamSource): Long {
+    val ms = source.responseMs ?: source.pingMs ?: return Long.MAX_VALUE
+    return (ms / 150L) * 150L
+}
+
 internal fun sortSourcesLikeWebsite(
     list: List<StreamSource>,
     title: String,
@@ -417,19 +453,21 @@ internal fun sortSourcesLikeWebsite(
     preferredQuality: String = "Auto"
 ): List<StreamSource> =
     list.filterNot(::isP2pSource).sortedWith(
-        compareBy<StreamSource> { autoplayTier(it) }
+        compareBy<StreamSource> { if (autoplayTier(it) >= 6) 1 else 0 } // Keep YouTube / blocked strictly last
             .thenBy {
                 when (it.isReachable) {
-                    true -> 0
+                    true -> 0 // Verified live & reachable ALWAYS beats unverified heavy 4K/1080p
                     null -> 1
                     false -> 2
                 }
             }
-            .thenBy { StreamAcceleratorEngine.computeFastStartPenalty(it) }
-            .thenBy { if (isFastDirectShowcaseSource(it)) 0 else 1 }
-            .thenBy { it.responseMs ?: it.pingMs ?: Long.MAX_VALUE } // Lowest exact measured latency wins
+            .thenBy { fastQualityWeightPenalty(it, preferredQuality) } // Fast, light streams before heavy 4K/remux/multi-GB rips
+            .thenBy { StreamAcceleratorEngine.computeFastStartPenalty(it) } // Adaptive host health, cooldowns & speed class
             .thenBy { sizeStartupPenalty(it, preferredQuality) }
+            .thenBy { autoplayTier(it) }
+            .thenBy { latencyBucketMs(it) } // Measured TTFB bucketed so tiny 10ms noise doesn't beat a cleaner stream
             .thenByDescending { scoreServerChoice(it, title, language, preferredQuality) }
+            .thenBy { it.responseMs ?: it.pingMs ?: Long.MAX_VALUE }
             .thenBy { it.connectMs ?: Long.MAX_VALUE }
             .thenByDescending { it.speedKbps ?: -1L }
     )
@@ -495,19 +533,22 @@ private fun rankAutoplaySources(
     preferredQuality: String = "Auto"
 ): List<StreamSource> =
     sources.sortedWith(
-        compareBy<StreamSource> { autoplayTier(it) } // Tier 0-2 direct, Tier 5 P2P
+        compareBy<StreamSource> { if (autoplayTier(it) >= 6) 1 else 0 } // Keep YouTube / blocked strictly last
             .thenBy {
                 when (it.isReachable) {
-                    true -> 0
+                    true -> 0 // Verified live & reachable FIRST
                     null -> 1
                     false -> 2
                 }
             }
-            .thenBy { StreamAcceleratorEngine.computeFastStartPenalty(it) } // Adaptive host health, circuit-breaker cooldowns & heavy-link steering
-            .thenBy { it.responseMs ?: it.pingMs ?: Long.MAX_VALUE } // Fastest measured server ALWAYS wins regardless of quality!
-            .thenBy { sizeStartupPenalty(it, preferredQuality) } // Before probing: lightest fast streams/HLS first, avoiding heavy 4K/multi-GB rips
-            .thenBy { qualityPreferenceMatch(it, preferredQuality) } // Deprioritize heavy 4K unless fastest/only
+            .thenBy { fastQualityWeightPenalty(it, preferredQuality) } // Fast, light streams before 4K/remux/multi-GB rips
+            .thenBy { StreamAcceleratorEngine.computeFastStartPenalty(it) } // Adaptive host health & circuit breakers
+            .thenBy { sizeStartupPenalty(it, preferredQuality) }
+            .thenBy { qualityPreferenceMatch(it, preferredQuality) }
+            .thenBy { autoplayTier(it) }
+            .thenBy { latencyBucketMs(it) }
             .thenBy { autoplayFormatPriority(it) }
+            .thenBy { it.responseMs ?: it.pingMs ?: Long.MAX_VALUE }
             .thenBy { it.connectMs ?: Long.MAX_VALUE }
             .thenByDescending { it.speedKbps ?: -1L }
             .thenByDescending { it.isVerified }

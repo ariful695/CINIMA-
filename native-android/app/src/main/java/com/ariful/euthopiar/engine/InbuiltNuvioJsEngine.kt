@@ -219,9 +219,9 @@ class InbuiltNuvioJsEngine(
     // NUVIO_JS_POLYFILL_BOOTSTRAP, compiled plugin AST, and plugin-internal caches (seed/cookie/domain) warm across runs.
     // Scaled down on 32-bit/low-RAM phones to keep native JS heap allocation well under the 32-bit VAS ceiling.
     private val vmThreadSeq = AtomicInteger(1)
-    private val vmPoolSize = if (is32BitProcess) 10 else 16
-    private val warmVmIdleTtlMs = 3L * 60L * 1000L
-    private fun effectiveMaxWarmVmsPerSlot(): Int = if (isLowMemoryDevice) 1 else 2
+    private val vmPoolSize = if (is32BitProcess || isLowMemoryDevice) 6 else 8
+    private val warmVmIdleTtlMs = 2L * 60L * 1000L
+    private fun effectiveMaxWarmVmsPerSlot(): Int = 1
     private val slotPermits = Semaphore(vmPoolSize)
     private val vmSlots = Array(vmPoolSize) { idx -> VmSlot(idx) }
     private val vmPoolLock = Any()
@@ -446,12 +446,12 @@ class InbuiltNuvioJsEngine(
         return cleared
     }
 
-    // Dedicated per-lane concurrency gates aligned tightly with vmPoolSize to avoid OOM bursts and socket starvation
-    private val scriptFetchGate = Semaphore(if (is32BitProcess) 16 else 28)
-    private val instantRunGate = Semaphore(if (is32BitProcess) 6 else 10)
-    private val fastRunGate = Semaphore(if (is32BitProcess) 6 else 10)
-    private val deepRunGate = Semaphore(if (is32BitProcess) 4 else 6)
-    private val globalManifestGate = Semaphore(16)
+    // Dedicated per-lane concurrency gates aligned tightly with vmPoolSize to avoid native QuickJS OOM crashes and socket starvation
+    private val scriptFetchGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 10 else 16)
+    private val instantRunGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 4 else 6)
+    private val fastRunGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 4 else 6)
+    private val deepRunGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 2 else 4)
+    private val globalManifestGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 8 else 12)
 
     private val manifestCache = ConcurrentHashMap<String, CachedEntry<ManifestPayload>>()
     private val manifestInFlight = ConcurrentHashMap<String, CompletableDeferred<ManifestPayload?>>()
@@ -1542,9 +1542,9 @@ class InbuiltNuvioJsEngine(
             // Host Jsoup HTML bridge for cheerio.load(html)
             quickJs.function("__native_html_parse") { args ->
                 val state = stateRef.get()
-                if (state == null || state.isDisposed.get() || state.docs.size >= 12) return@function "0"
+                if (state == null || state.isDisposed.get() || state.docs.size >= 6) return@function "0"
                 runCatching {
-                    val html = args.getOrNull(0)?.toString().orEmpty().take(650_000)
+                    val html = args.getOrNull(0)?.toString().orEmpty().take(450_000)
                     val docId = state.nextId.getAndIncrement()
                     state.docs[docId] = Jsoup.parse(html)
                     docId.toString()
@@ -1552,7 +1552,7 @@ class InbuiltNuvioJsEngine(
             }
             quickJs.function("__native_html_select") { args ->
                 val state = stateRef.get()
-                if (state == null || state.isDisposed.get() || state.elementsMap.size >= 3_500) return@function "[]"
+                if (state == null || state.isDisposed.get() || state.elementsMap.size >= 1_800) return@function "[]"
                 val scopeId = args.getOrNull(0)?.toString()?.toIntOrNull() ?: return@function "[]"
                 val selector = args.getOrNull(1)?.toString().orEmpty()
                 val isDoc = args.getOrNull(2)?.toString() == "1"
@@ -1568,7 +1568,7 @@ class InbuiltNuvioJsEngine(
                 }
                 val ids = JSONArray()
                 for (el in found) {
-                    if (state.elementsMap.size >= 3_500) break
+                    if (state.elementsMap.size >= 1_800) break
                     val eid = state.nextId.getAndIncrement()
                     state.elementsMap[eid] = listOf(el)
                     ids.put(eid)
@@ -1612,7 +1612,7 @@ class InbuiltNuvioJsEngine(
             }
             quickJs.function("__native_html_parent") { args ->
                 val state = stateRef.get()
-                if (state == null || state.isDisposed.get() || state.elementsMap.size >= 3_500) return@function "[]"
+                if (state == null || state.isDisposed.get() || state.elementsMap.size >= 1_800) return@function "[]"
                 val id = args.getOrNull(0)?.toString()?.toIntOrNull() ?: return@function "[]"
                 val p = state.elementsMap[id]?.firstOrNull()?.parent() ?: return@function "[]"
                 val pid = state.nextId.getAndIncrement()
@@ -1621,12 +1621,12 @@ class InbuiltNuvioJsEngine(
             }
             quickJs.function("__native_html_children") { args ->
                 val state = stateRef.get()
-                if (state == null || state.isDisposed.get() || state.elementsMap.size >= 3_500) return@function "[]"
+                if (state == null || state.isDisposed.get() || state.elementsMap.size >= 1_800) return@function "[]"
                 val id = args.getOrNull(0)?.toString()?.toIntOrNull() ?: return@function "[]"
                 val out = JSONArray()
                 val children = state.elementsMap[id]?.firstOrNull()?.children() ?: return@function "[]"
                 for (ch in children) {
-                    if (state.elementsMap.size >= 3_500) break
+                    if (state.elementsMap.size >= 1_800) break
                     val cid = state.nextId.getAndIncrement()
                     state.elementsMap[cid] = listOf(ch)
                     out.put(cid)
@@ -1635,7 +1635,7 @@ class InbuiltNuvioJsEngine(
             }
             quickJs.function("__native_html_nav") { args ->
                 val state = stateRef.get()
-                if (state == null || state.isDisposed.get() || state.elementsMap.size >= 3_500) return@function "[]"
+                if (state == null || state.isDisposed.get() || state.elementsMap.size >= 1_800) return@function "[]"
                 val id = args.getOrNull(0)?.toString()?.toIntOrNull() ?: return@function "[]"
                 val op = args.getOrNull(1)?.toString().orEmpty()
                 val sel = args.getOrNull(2)?.toString().orEmpty().trim()
@@ -1679,7 +1679,7 @@ class InbuiltNuvioJsEngine(
                 }
                 val out = JSONArray()
                 for (r in results) {
-                    if (state.elementsMap.size >= 3_500) break
+                    if (state.elementsMap.size >= 1_800) break
                     val rid = state.nextId.getAndIncrement()
                     state.elementsMap[rid] = listOf(r)
                     out.put(rid)
@@ -1759,6 +1759,15 @@ class InbuiltNuvioJsEngine(
                 val activeVm: WarmScriptVm = if (reusableVm != null) {
                     reusableVm
                 } else {
+                    // When creating a new VM under memory pressure, evict this slot's existing warm VMs first
+                    if (memPressure && slot.warmVms.isNotEmpty()) {
+                        val toEvict = slot.warmVms.entries.toList()
+                        slot.warmVms.clear()
+                        slot.loadedScripts.clear()
+                        toEvict.forEach { (_, evicted) ->
+                            withContext(NonCancellable) { runCatching { evicted.quickJs.close() } }
+                        }
+                    }
                     val created = createWarmScriptVm(slot, scriptKey, expectedGen, code)
                     slot.warmVms[scriptKey] = created
                     slot.loadedScripts.add(scriptKey)

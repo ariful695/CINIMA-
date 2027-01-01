@@ -55,7 +55,7 @@ object StreamAcceleratorEngine {
     private const val HEAD_PREWARM_BYTES = 512 * 1024 // 512KB fast container header warm
     private const val TAIL_PREWARM_BYTES = 512 * 1024 // 512KB moov-atom tail warm for non-faststart MP4
     private val MEMORY_HEAD_CACHE_BYTES =
-        if (android.os.Build.SUPPORTED_64_BIT_ABIS.isEmpty()) 12 * 1024 * 1024 else 16 * 1024 * 1024 // bounded RAM cache
+        if (android.os.Build.SUPPORTED_64_BIT_ABIS.isEmpty()) 6 * 1024 * 1024 else 10 * 1024 * 1024 // bounded RAM cache
 
     @Volatile
     private var appContext: Context? = null
@@ -322,6 +322,12 @@ object StreamAcceleratorEngine {
             }
             StreamClass.REMUX_PROXY -> 1_600
             StreamClass.P2P_TORRENT -> 10_000
+        }
+        val qualityHay = "${source.quality} ${source.label} ${source.note.orEmpty()}".lowercase(Locale.US)
+        val is4kOrUhdLabel = qualityHay.contains("4k") || qualityHay.contains("2160") || qualityHay.contains("uhd")
+        val isRemuxLabel = qualityHay.contains("remux") || qualityHay.contains("truehd") || qualityHay.contains("dts-hd")
+        if (is4kOrUhdLabel || isRemuxLabel) {
+            penalty += if (cls == StreamClass.ADAPTIVE_HLS || cls == StreamClass.ADAPTIVE_DASH) 180 else 420
         }
         if (cls != StreamClass.ADAPTIVE_HLS && cls != StreamClass.ADAPTIVE_DASH && sizeGb != null) {
             penalty += when {
