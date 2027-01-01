@@ -70,7 +70,8 @@ class InbuiltNuvioJsEngine(
         val supportedTypes: List<String>,
         val contentLanguage: List<String>,
         val baseUrl: String,
-        val version: String = ""
+        val version: String = "",
+        val author: String = ""
     )
 
     data class ManifestPayload(
@@ -2301,7 +2302,8 @@ class InbuiltNuvioJsEngine(
                             supportedTypes = types,
                             contentLanguage = langs,
                             baseUrl = baseUrl,
-                            version = s.optString("version").trim()
+                            version = s.optString("version").trim(),
+                            author = s.optString("author").trim()
                         )
                     )
                 }
