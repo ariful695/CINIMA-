@@ -49,8 +49,8 @@ object WebViewCloudflareBypass {
     )
 
     private const val SESSION_TTL_MS = 25L * 60L * 1000L
-    private const val FAIL_COOLDOWN_MS = 10L * 60L * 1000L
-    private const val MANUAL_CAPTCHA_COOLDOWN_MS = 30L * 60L * 1000L
+    private const val FAIL_COOLDOWN_MS = 3L * 60L * 1000L
+    private const val MANUAL_CAPTCHA_COOLDOWN_MS = 5L * 60L * 1000L
     private const val POLL_INTERVAL_MS = 380L
     private const val IDLE_DESTROY_DELAY_MS = 90L * 1000L
 
@@ -70,14 +70,10 @@ object WebViewCloudflareBypass {
     private val INTERACTIVE_CAPTCHA_MARKERS = listOf(
         "cf-turnstile",
         "challenges.cloudflare.com/turnstile",
-        "hcaptcha.com/1/api.js",
-        "class=\"h-captcha\"",
-        "g-recaptcha",
         "verify you are human",
         "are you a robot",
         "complete the security check",
-        "please verify that you are human",
-        "one more step"
+        "please verify that you are human"
     )
 
     private val HARD_BLOCK_MARKERS = listOf(
@@ -85,6 +81,7 @@ object WebViewCloudflareBypass {
         "error code: 1010",
         "error code: 1009",
         "sorry, you have been blocked",
+        "access denied | cloudflare",
         "access denied | "
     )
 
@@ -136,12 +133,23 @@ object WebViewCloudflareBypass {
     fun isInteractiveCaptcha(bodySample: String): Boolean {
         if (bodySample.isBlank()) return false
         val low = bodySample.take(12_000).lowercase(Locale.US)
-        return INTERACTIVE_CAPTCHA_MARKERS.any { low.contains(it) }
+        val hasChallengeContext = low.contains("cloudflare") ||
+            low.contains("captcha") ||
+            low.contains("cf-ray") ||
+            low.contains("ray id") ||
+            low.contains("challenge-platform") ||
+            low.contains("just a moment") ||
+            low.contains("attention required")
+        if (!hasChallengeContext) return false
+        if (INTERACTIVE_CAPTCHA_MARKERS.any { low.contains(it) }) return true
+        // Only treat third-party captcha scripts as a hard block on small challenge pages
+        return low.length < 40_000 && (low.contains("class=\"h-captcha\"") || low.contains("class=\"g-recaptcha\""))
     }
 
     fun isHardBlocked(bodySample: String): Boolean {
+        if (bodySample.isBlank()) return false
         val low = bodySample.take(12_000).lowercase(Locale.US)
-        return HARD_BLOCK_MARKERS.any { low.contains(it) } || INTERACTIVE_CAPTCHA_MARKERS.any { low.contains(it) }
+        return HARD_BLOCK_MARKERS.any { low.contains(it) } || isInteractiveCaptcha(low)
     }
 
     fun cookieHeaderFor(host: String): String? {

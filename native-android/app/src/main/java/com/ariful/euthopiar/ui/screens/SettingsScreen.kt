@@ -67,6 +67,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Cable
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -76,6 +77,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteSweep
@@ -149,6 +151,8 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -200,6 +204,7 @@ private enum class EuthopiarSettingsRoute(val title: String) {
     STORAGE("Storage & cache"),
     UPDATES("Application Updates"),
     ABOUT("About Euthopiar"),
+    CRASH_LOGS("Crash Logs"),
     HIDDEN_VAULT("Private Vault")
 }
 
@@ -336,7 +341,8 @@ private val SETTINGS_SEARCH_INDEX = listOf(
     SettingsIndexItem("backup", "Export & Import Configuration", "Backup settings, profiles & providers to JSON", EuthopiarSettingsRoute.STORAGE, Icons.Outlined.SettingsBackupRestore, "restore json"),
     SettingsIndexItem("updates", "Application Updates", "Check releases, auto-check & pre-release channel", EuthopiarSettingsRoute.UPDATES, Icons.Outlined.SystemUpdateAlt, "version apk updates"),
     SettingsIndexItem("walkthrough", "Replay Setup Walkthrough", "Reset the interactive onboarding walkthrough", EuthopiarSettingsRoute.UPDATES, Icons.Outlined.Replay, "onboarding guide tutorial"),
-    SettingsIndexItem("about", "About AVOPLAY", "Build info, licenses & privacy architecture", EuthopiarSettingsRoute.ABOUT, Icons.Outlined.Info, "stack open source")
+    SettingsIndexItem("about", "About AVOPLAY", "Build info, licenses & privacy architecture", EuthopiarSettingsRoute.ABOUT, Icons.Outlined.Info, "stack open source"),
+    SettingsIndexItem("crashlogs", "Crash Logs", "View, copy & clear recent app crash stack traces", EuthopiarSettingsRoute.CRASH_LOGS, Icons.Outlined.BugReport, "debug error stack trace log")
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
@@ -2696,16 +2702,86 @@ fun SettingsScreen(
                 }
 
                 EuthopiarSettingsRoute.MY_LIST -> {
+                    var wlFilter by remember { mutableStateOf("all") }
+                    val dedupedWatchlist = remember(watchlist) {
+                        watchlist.distinctBy { "${it.mediaType.value}-${it.id}" }
+                    }
+                    val filterFn: (MediaItem, String) -> Boolean = { item, f ->
+                        when (f) {
+                            "movie" -> item.mediaType == MediaType.MOVIE
+                            "tv" -> item.mediaType == MediaType.TV && !AvoRepository.isLikelyAnimeTarget(item.genreIds, item.originalLanguage, item.title)
+                            "anime" -> AvoRepository.isLikelyAnimeTarget(item.genreIds, item.originalLanguage, item.title)
+                            else -> true
+                        }
+                    }
+                    val filteredWatchlist = remember(dedupedWatchlist, wlFilter) {
+                        dedupedWatchlist.filter { filterFn(it, wlFilter) }
+                    }
                     Column(modifier = Modifier.fillMaxSize()) {
-                        EuthopiarSubPageTopBar("My List", { route = EuthopiarSettingsRoute.HOME }, controlBgColor, hairlineColor)
-                        if (watchlist.isEmpty()) {
+                        EuthopiarSubPageTopBar("My List (${dedupedWatchlist.size})", { route = EuthopiarSettingsRoute.HOME }, controlBgColor, hairlineColor)
+                        if (dedupedWatchlist.isEmpty()) {
                             Box(Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.TopCenter) {
                                 Text("Your My List is empty. Tap the bookmark icon on any movie or series to save it.", color = Color.White.copy(alpha = 0.56f), fontSize = 13.5.sp, textAlign = TextAlign.Center)
                             }
                         } else {
-                            LazyRow(contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(watchlist.distinctBy { "${it.mediaType.value}-${it.id}" }, key = { "wl-${it.mediaType.value}-${it.id}" }) { item ->
-                                    PosterMediaCard(item = item, isInWatchlist = true, onCardClick = { onOpenDetails(item) }, onQuickPlay = { onQuickPlay(item) }, onToggleWatchlist = { onToggleWatchlist(item) })
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val tabs = listOf("all" to "All", "movie" to "Movies", "tv" to "Series", "anime" to "Anime")
+                                items(tabs, key = { it.first }) { (id, label) ->
+                                    val active = wlFilter == id
+                                    val count = dedupedWatchlist.count { filterFn(it, id) }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(if (active) accent.copy(alpha = 0.34f) else controlBgColor)
+                                            .border(1.dp, if (active) accent.copy(alpha = 0.78f) else hairlineColor, RoundedCornerShape(50))
+                                            .clickable { wlFilter = id }
+                                            .padding(horizontal = 13.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = "$label ($count)",
+                                            color = if (active) Color.White else Color.White.copy(alpha = 0.74f),
+                                            fontSize = 12.sp,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+                            if (filteredWatchlist.isEmpty()) {
+                                Box(Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.TopCenter) {
+                                    Text("No items in this category yet.", color = Color.White.copy(alpha = 0.56f), fontSize = 13.5.sp)
+                                }
+                            } else {
+                                val rows = filteredWatchlist.chunked(3)
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize().rubberPageOverscroll(),
+                                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    items(rows.size, key = { "wlrow-$wlFilter-$it" }) { idx ->
+                                        val rowItems = rows[idx]
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            rowItems.forEach { item ->
+                                                Box(modifier = Modifier.weight(1f)) {
+                                                    PosterMediaCard(
+                                                        item = item,
+                                                        isInWatchlist = true,
+                                                        onCardClick = { onOpenDetails(item) },
+                                                        onQuickPlay = { onQuickPlay(item) },
+                                                        onToggleWatchlist = { onToggleWatchlist(item) }
+                                                    )
+                                                }
+                                            }
+                                            repeat(3 - rowItems.size) {
+                                                Spacer(modifier = Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -3060,6 +3136,27 @@ fun SettingsScreen(
                                 route = EuthopiarSettingsRoute.UPDATES
                             }
                             EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
+                            val crashCountPreview = remember(route) {
+                                runCatching {
+                                    val hist = File(context.filesDir, com.ariful.euthopiar.AvoApplication.CRASH_LOGS_FILE)
+                                    val last = File(context.filesDir, com.ariful.euthopiar.AvoApplication.LAST_CRASH_FILE)
+                                    when {
+                                        hist.exists() && hist.readText().isNotBlank() ->
+                                            hist.readText().split(com.ariful.euthopiar.AvoApplication.CRASH_LOG_DELIMITER).count { it.isNotBlank() }
+                                        last.exists() && last.readText().isNotBlank() -> 1
+                                        else -> 0
+                                    }
+                                }.getOrDefault(0)
+                            }
+                            EuthopiarActionRow(
+                                "Crash Logs",
+                                if (crashCountPreview == 0) "No crashes recorded" else "$crashCountPreview saved crash report${if (crashCountPreview == 1) "" else "s"}",
+                                Icons.Outlined.BugReport,
+                                controlBgColor
+                            ) {
+                                route = EuthopiarSettingsRoute.CRASH_LOGS
+                            }
+                            EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
                             EuthopiarActionRow("Open-Source Licenses", "ExoPlayer, Jetpack Compose, Material 3, Coil, OkHttp", Icons.Outlined.Description, controlBgColor) {
                                 showLicensesDialog = true
                             }
@@ -3076,6 +3173,121 @@ fun SettingsScreen(
                             EuthopiarInfoRow("UI Toolkit", "100% Kotlin Jetpack Compose Material 3 with GPU spring motion")
                             EuthopiarHairline(hairlineColor, horizontalPadding = 0.dp)
                             EuthopiarInfoRow("Target Platform", "Phone, Tablet & Foldable (Android 8.0+)")
+                        }
+                    }
+                }
+
+                EuthopiarSettingsRoute.CRASH_LOGS -> {
+                    var crashRefreshTick by remember { mutableIntStateOf(0) }
+                    val crashEntries = remember(crashRefreshTick) {
+                        runCatching {
+                            val hist = File(context.filesDir, com.ariful.euthopiar.AvoApplication.CRASH_LOGS_FILE)
+                            val last = File(context.filesDir, com.ariful.euthopiar.AvoApplication.LAST_CRASH_FILE)
+                            when {
+                                hist.exists() && hist.readText().isNotBlank() ->
+                                    hist.readText()
+                                        .split(com.ariful.euthopiar.AvoApplication.CRASH_LOG_DELIMITER)
+                                        .map { it.trim() }
+                                        .filter { it.isNotBlank() }
+                                last.exists() && last.readText().isNotBlank() ->
+                                    listOf(last.readText().trim())
+                                else -> emptyList()
+                            }
+                        }.getOrDefault(emptyList())
+                    }
+                    EuthopiarSubPageScaffold(
+                        title = "Crash Logs",
+                        onBack = { route = EuthopiarSettingsRoute.ABOUT },
+                        tileBg = controlBgColor,
+                        hairline = hairlineColor
+                    ) {
+                        EuthopiarGlassCard(surfaceCardColor, hairlineColor) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = if (crashEntries.isEmpty()) "All clear — no crashes recorded"
+                                    else "${crashEntries.size} saved crash report${if (crashEntries.size == 1) "" else "s"}",
+                                    color = if (crashEntries.isEmpty()) AvoColors.Emerald else Color(0xFFFCA5A5),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Stored locally on this device only (last 5 crashes kept). Copy and share a trace when reporting a bug.",
+                                    color = Color.White.copy(alpha = 0.62f),
+                                    fontSize = 12.sp
+                                )
+                                if (crashEntries.isNotEmpty()) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(accent.copy(alpha = 0.24f))
+                                                .border(1.dp, accent.copy(alpha = 0.58f), RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    clipboard.setText(AnnotatedString(crashEntries.first()))
+                                                    Toast.makeText(context, "Latest crash copied", Toast.LENGTH_SHORT).show()
+                                                }
+                                                .padding(vertical = 9.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Outlined.ContentCopy, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(5.dp))
+                                            Text("Copy Latest", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Color.White.copy(alpha = 0.10f))
+                                                .border(1.dp, hairlineColor, RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    clipboard.setText(AnnotatedString(crashEntries.joinToString("\n\n---\n\n")))
+                                                    Toast.makeText(context, "All ${crashEntries.size} crashes copied", Toast.LENGTH_SHORT).show()
+                                                }
+                                                .padding(vertical = 9.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Outlined.ContentCopy, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(5.dp))
+                                            Text("Copy All", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Color(0x28EF4444))
+                                                .border(1.dp, Color(0x55F87171), RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    runCatching { File(context.filesDir, com.ariful.euthopiar.AvoApplication.CRASH_LOGS_FILE).delete() }
+                                                    runCatching { File(context.filesDir, com.ariful.euthopiar.AvoApplication.LAST_CRASH_FILE).delete() }
+                                                    crashRefreshTick++
+                                                    Toast.makeText(context, "Crash logs cleared", Toast.LENGTH_SHORT).show()
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Outlined.DeleteSweep, null, tint = Color(0xFFFCA5A5), modifier = Modifier.size(15.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        crashEntries.forEachIndexed { idx, entry ->
+                            EuthopiarSectionLabel("CRASH #${idx + 1}", horizontalPadding = 2.dp)
+                            EuthopiarGlassCard(surfaceCardColor, hairlineColor) {
+                                SelectionContainer {
+                                    Text(
+                                        text = entry,
+                                        color = Color.White.copy(alpha = 0.86f),
+                                        fontSize = 10.5.sp,
+                                        lineHeight = 14.5.sp,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
+                            }
                         }
                     }
                 }

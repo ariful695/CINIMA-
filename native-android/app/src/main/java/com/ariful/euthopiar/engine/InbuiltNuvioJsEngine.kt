@@ -30,7 +30,6 @@ import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.brotli.BrotliInterceptor
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
@@ -109,11 +108,10 @@ class InbuiltNuvioJsEngine(
 
     private val httpClient: OkHttpClient by lazy {
         baseHttpClient.newBuilder()
-            .addInterceptor(BrotliInterceptor)
-            .connectTimeout(3_000, TimeUnit.MILLISECONDS)
-            .readTimeout(5_000, TimeUnit.MILLISECONDS)
+            .connectTimeout(3_500, TimeUnit.MILLISECONDS)
+            .readTimeout(6_000, TimeUnit.MILLISECONDS)
             .writeTimeout(4_000, TimeUnit.MILLISECONDS)
-            .callTimeout(6_500, TimeUnit.MILLISECONDS)
+            .callTimeout(8_000, TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(true)
             .followRedirects(true)
             .followSslRedirects(true)
@@ -216,7 +214,7 @@ class InbuiltNuvioJsEngine(
     // NUVIO_JS_POLYFILL_BOOTSTRAP, compiled plugin AST, and plugin-internal caches (seed/cookie/domain) warm across runs.
     // Scaled down on 32-bit/low-RAM phones to keep native JS heap allocation well under the 32-bit VAS ceiling.
     private val vmThreadSeq = AtomicInteger(1)
-    private val vmPoolSize = if (is32BitProcess) 6 else 10
+    private val vmPoolSize = if (is32BitProcess) 8 else 14
     private val warmVmIdleTtlMs = 4L * 60L * 1000L
     private fun effectiveMaxWarmVmsPerSlot(): Int = if (isLowMemoryDevice) 2 else 3
     private val slotPermits = Semaphore(vmPoolSize)
@@ -356,13 +354,14 @@ class InbuiltNuvioJsEngine(
 
     private fun recordScraperFailure(scriptKey: String): Int {
         val prev = scraperStats[scriptKey]
-        val nextFails = ((prev?.consecutiveFailures ?: 0) + 1).coerceAtMost(10)
+        val nextFails = ((prev?.consecutiveFailures ?: 0) + 1).coerceAtMost(15)
         val nowMs = System.currentTimeMillis()
-        // Exponential background auto-quarantine so consistently dead scrapers stop wasting slots
+        // Conservative background auto-quarantine so transient network drops or busy slots
+        // never permanently hide working scrapers across every movie, series, and anime.
         val quarantineMs = when {
-            nextFails >= 8 -> 12L * 60L * 60L * 1000L
-            nextFails >= 5 -> 2L * 60L * 60L * 1000L
-            nextFails >= 3 -> 15L * 60L * 1000L
+            nextFails >= 12 -> 4L * 60L * 60L * 1000L
+            nextFails >= 8 -> 45L * 60L * 1000L
+            nextFails >= 5 -> 10L * 60L * 1000L
             else -> 0L
         }
         val nextQuarantineUntil = if (quarantineMs > 0L) nowMs + quarantineMs else (prev?.quarantineUntilMs ?: 0L)
@@ -421,10 +420,13 @@ class InbuiltNuvioJsEngine(
             }
         }
         cleared += deadScriptUntilMs.size
+        cleared += deadFetchHostUntilMs.size
         deadScriptUntilMs.clear()
         deadFetchHostUntilMs.clear()
+        deadFetchHostFailCount.clear()
         deadFetchUrlUntilMs.clear()
         cooldownCache.clear()
+        rawResultCache.clear()
         WebViewCloudflareBypass.clearCache()
         scheduleSaveScraperStats()
         return cleared
@@ -432,9 +434,9 @@ class InbuiltNuvioJsEngine(
 
     // Dedicated per-lane concurrency gates aligned tightly with vmPoolSize to avoid stalled waiters and socket starvation
     private val scriptFetchGate = Semaphore(16)
-    private val instantRunGate = Semaphore(if (is32BitProcess) 5 else 8)
-    private val fastRunGate = Semaphore(if (is32BitProcess) 4 else 6)
-    private val deepRunGate = Semaphore(if (is32BitProcess) 3 else 4)
+    private val instantRunGate = Semaphore(if (is32BitProcess) 4 else 6)
+    private val fastRunGate = Semaphore(if (is32BitProcess) 2 else 4)
+    private val deepRunGate = Semaphore(if (is32BitProcess) 2 else 3)
     private val globalManifestGate = Semaphore(12)
 
     private val manifestCache = ConcurrentHashMap<String, CachedEntry<ManifestPayload>>()
@@ -444,8 +446,30 @@ class InbuiltNuvioJsEngine(
     private val cooldownCache = ConcurrentHashMap<String, Long>()
     private val deadScriptUntilMs = ConcurrentHashMap<String, Long>()
     private val deadFetchHostUntilMs = ConcurrentHashMap<String, Long>()
+    private val deadFetchHostFailCount = ConcurrentHashMap<String, Int>()
     private val deadFetchUrlUntilMs = ConcurrentHashMap<String, Long>()
     private val bgRefreshingKeys = ConcurrentHashMap.newKeySet<String>()
+
+    private val hostCooldownExemptHosts = setOf(
+        "api.themoviedb.org", "image.tmdb.org", "raw.githubusercontent.com",
+        "github.com", "cdn.jsdelivr.net", "unpkg.com", "v3-cinemeta.strem.io",
+        "api.jikan.moe", "kitsu.io", "anime-kitsu.strem.fun"
+    )
+
+    private fun recordDeadFetchHostFailure(host: String, cooldownMs: Long, minStreak: Int = 2) {
+        if (host.isBlank() || host in hostCooldownExemptHosts) return
+        val streak = (deadFetchHostFailCount[host] ?: 0) + 1
+        deadFetchHostFailCount[host] = streak
+        if (streak >= minStreak) {
+            deadFetchHostUntilMs[host] = System.currentTimeMillis() + cooldownMs
+        }
+    }
+
+    private fun clearDeadFetchHostFailure(host: String) {
+        if (host.isBlank()) return
+        deadFetchHostFailCount.remove(host)
+        deadFetchHostUntilMs.remove(host)
+    }
 
     private val permanentDeadHosts = setOf(
         "euthopiar-vault.sehgalvansh716.workers.dev",
@@ -667,7 +691,12 @@ class InbuiltNuvioJsEngine(
         scriptCache.clear()
         rawResultCache.clear()
         cooldownCache.clear()
+        deadScriptUntilMs.clear()
+        deadFetchHostUntilMs.clear()
+        deadFetchHostFailCount.clear()
+        deadFetchUrlUntilMs.clear()
         scraperStats.clear()
+        WebViewCloudflareBypass.clearCache()
         trimWarmVmsAsync()
         runCatching { diskCacheRoot?.deleteRecursively() }
         diskCacheRoot?.let {
@@ -889,6 +918,7 @@ class InbuiltNuvioJsEngine(
         originalLanguage: String = "",
         altTitles: List<String> = emptyList(),
         kitsuId: String = "",
+        ignoreQuarantine: Boolean = false,
         onBatch: (suspend (StreamResolutionResult) -> Unit)? = null
     ): StreamResolutionResult = coroutineScope {
         if (tmdbId <= 0 || manifestUrls.isEmpty()) {
@@ -934,7 +964,9 @@ class InbuiltNuvioJsEngine(
         }
 
         val collectedMeta = mutableListOf<ScraperMeta>()
+        val quarantinedFallbackMeta = mutableListOf<ScraperMeta>()
         val seenIds = hashSetOf<String>()
+        val seenFallbackIds = hashSetOf<String>()
         for (m in manifests) {
             for (s in m.scrapers) {
                 if (!s.enabled) continue
@@ -949,11 +981,6 @@ class InbuiltNuvioJsEngine(
                     }
                 ) continue
 
-                val nowSkipMs = System.currentTimeMillis()
-                val scriptUrlLower = scraperScriptUrl(s).lowercase(Locale.US)
-                if ((deadScriptUntilMs[scriptUrlLower] ?: 0L) > nowSkipMs) continue
-                if ((scraperStats[scriptUrlLower]?.quarantineUntilMs ?: 0L) > nowSkipMs) continue
-
                 val scriptKey = "${s.baseUrl}/${s.filename}".lowercase(Locale.US)
                 val isInstantDirect = sid in instantScraperIds ||
                     instantScraperPattern.containsMatchIn("${s.id} ${s.name} ${s.filename}")
@@ -961,10 +988,25 @@ class InbuiltNuvioJsEngine(
                 if (lane == "fast" && !isInstantDirect && sid !in fastScraperIds) continue
                 if (lane == "deep" && (isInstantDirect || sid in fastScraperIds)) continue
                 if (claimedScriptKeys != null && claimedScriptKeys.contains(scriptKey)) continue
+
+                val nowSkipMs = System.currentTimeMillis()
+                val scriptUrlLower = scraperScriptUrl(s).lowercase(Locale.US)
+                val skippedByQuarantine = !ignoreQuarantine && (
+                    (deadScriptUntilMs[scriptUrlLower] ?: 0L) > nowSkipMs ||
+                        (scraperStats[scriptUrlLower]?.quarantineUntilMs ?: 0L) > nowSkipMs
+                    )
+                if (skippedByQuarantine) {
+                    if (seenFallbackIds.add(scriptKey)) quarantinedFallbackMeta.add(s)
+                    continue
+                }
                 if (seenIds.add(scriptKey)) {
                     collectedMeta.add(s)
                 }
             }
+        }
+        // Safety net: never leave an entire lane empty solely because auto-quarantine skipped every scraper
+        if (collectedMeta.isEmpty() && quarantinedFallbackMeta.isNotEmpty()) {
+            collectedMeta.addAll(quarantinedFallbackMeta)
         }
 
         val preRanked = collectedMeta.sortedWith(
@@ -1079,7 +1121,8 @@ class InbuiltNuvioJsEngine(
                         imdbId = imdbId,
                         originalLanguage = originalLanguage,
                         altTitles = altTitles,
-                        kitsuId = kitsuId
+                        kitsuId = kitsuId,
+                        ignoreCooldown = ignoreQuarantine
                     )
                     if (res.sources.isEmpty() && res.subtitles.isEmpty()) {
                         // Allow Wave 1 / Wave 2 to retry IMDb-dependent scrapers if instant wave ran before IMDb resolved
@@ -1167,7 +1210,8 @@ class InbuiltNuvioJsEngine(
         imdbId: String = "",
         originalLanguage: String = "",
         altTitles: List<String> = emptyList(),
-        kitsuId: String = ""
+        kitsuId: String = "",
+        ignoreCooldown: Boolean = false
     ): StreamResolutionResult {
         val scriptUrl = if (scraper.filename.startsWith("http", true)) {
             scraper.filename
@@ -1177,20 +1221,24 @@ class InbuiltNuvioJsEngine(
         val statKey = scriptUrl.lowercase(Locale.US)
         val cooldownKey = "${scraper.baseUrl}::${scraper.id}"
         val now = System.currentTimeMillis()
-        cooldownCache[cooldownKey]?.let { until ->
-            if (now < until) return StreamResolutionResult(emptyList(), emptyList())
+        if (!ignoreCooldown) {
+            cooldownCache[cooldownKey]?.let { until ->
+                if (now < until) return StreamResolutionResult(emptyList(), emptyList())
+            }
         }
 
         val cacheKey = "$scriptUrl::$tmdbId::$mediaType::$season::$episode"
-        rawResultCache[cacheKey]?.let { cached ->
-            if (now - cached.fetchedAtMs < resultTtlMs) {
-                return parseRawStreamsJson(cached.value, scraper, mediaType, title, altTitles)
+        if (!ignoreCooldown) {
+            rawResultCache[cacheKey]?.let { cached ->
+                if (now - cached.fetchedAtMs < resultTtlMs) {
+                    return parseRawStreamsJson(cached.value, scraper, mediaType, title, altTitles)
+                }
             }
         }
 
         // Prefetch scraper JS outside JS VM run gates so network downloads don't starve execution slots
         val code = scriptFetchGate.withPermit {
-            fetchScriptCode(scriptUrl, expectedVersion = scraper.version)
+            fetchScriptCode(scriptUrl, forceRefresh = false, expectedVersion = scraper.version)
         } ?: run {
             cooldownCache[cooldownKey] = now + cooldownTtlMs
             return StreamResolutionResult(emptyList(), emptyList())
@@ -1198,9 +1246,15 @@ class InbuiltNuvioJsEngine(
 
         val startedAtMs = System.currentTimeMillis()
         val rawJson = laneGate.withPermit {
+            val slot = try {
+                withTimeoutOrNull(4_500L) { borrowVmSlot(scriptUrl) }
+            } catch (c: CancellationException) {
+                throw c
+            } ?: return@withPermit null
             try {
                 withTimeoutOrNull(timeoutMs) {
-                    executeInQuickJs(
+                    executeInQuickJsWithSlot(
+                        slot = slot,
                         scriptKey = scriptUrl,
                         code = code,
                         tmdbId = tmdbId.toString(),
@@ -1217,9 +1271,9 @@ class InbuiltNuvioJsEngine(
                 }.also { res ->
                     if (res == null) {
                         val fails = recordScraperFailure(statKey)
-                        if (lane != "instant" && fails >= 5) {
+                        if (lane != "instant" && fails >= 6) {
                             cooldownCache[cooldownKey] = System.currentTimeMillis() + 18_000L
-                        } else if (fails >= 7) {
+                        } else if (fails >= 9) {
                             cooldownCache[cooldownKey] = System.currentTimeMillis() + cooldownTtlMs
                         }
                     }
@@ -1228,10 +1282,12 @@ class InbuiltNuvioJsEngine(
                 throw c
             } catch (_: Throwable) {
                 val fails = recordScraperFailure(statKey)
-                if (lane != "instant" && fails >= 5) {
+                if (lane != "instant" && fails >= 6) {
                     cooldownCache[cooldownKey] = System.currentTimeMillis() + 18_000L
                 }
                 null
+            } finally {
+                releaseVmSlot(slot)
             }
         } ?: return StreamResolutionResult(emptyList(), emptyList())
 
@@ -1655,7 +1711,8 @@ class InbuiltNuvioJsEngine(
         }
     }
 
-    private suspend fun executeInQuickJs(
+    private suspend fun executeInQuickJsWithSlot(
+        slot: VmSlot,
         scriptKey: String,
         code: String,
         tmdbId: String,
@@ -1669,9 +1726,7 @@ class InbuiltNuvioJsEngine(
         altTitles: List<String> = emptyList(),
         kitsuId: String = ""
     ): String {
-        val slot = borrowVmSlot(scriptKey)
-        try {
-            return withContext(slot.dispatcher) {
+        return withContext(slot.dispatcher) {
                 val nowMs = System.currentTimeMillis()
                 // Evict stale warm VMs before acquiring/creating a runtime to keep native RAM bounded
                 val staleKeys = slot.warmVms.entries
@@ -1776,9 +1831,6 @@ class InbuiltNuvioJsEngine(
                     }
                 }
             }
-        } finally {
-            releaseVmSlot(slot)
-        }
     }
 
     private suspend fun executeOkHttpFetch(url: String, optsJson: String, state: VmInvocationState? = null): String =
@@ -1921,6 +1973,9 @@ class InbuiltNuvioJsEngine(
                             }.getOrDefault("")
                         }
                     }
+                    if (respOk || respCode in 200..399) {
+                        clearDeadFetchHostFailure(reqHost)
+                    }
                     val isInteractiveCaptcha = reqHost.isNotBlank() &&
                         respCode in setOf(403, 503, 429) &&
                         contentType.contains("text/html") &&
@@ -1929,7 +1984,7 @@ class InbuiltNuvioJsEngine(
                         !isInteractiveCaptcha &&
                         WebViewCloudflareBypass.isCloudflareChallenge(respCode, contentType, bodyStr)
                     if (isInteractiveCaptcha) {
-                        deadFetchHostUntilMs[reqHost] = System.currentTimeMillis() + 30L * 60L * 1000L
+                        recordDeadFetchHostFailure(reqHost, 5L * 60L * 1000L, minStreak = 1)
                     } else if (isChallengeHtml && method == "GET" && !hasRangeProbe && !manualRedirect && !isBinaryMedia && state?.isDisposed?.get() != true) {
                         val bypass = WebViewCloudflareBypass.fetchWithBypass(
                             url = url,
@@ -1938,6 +1993,7 @@ class InbuiltNuvioJsEngine(
                             timeoutMs = 9_000L
                         )
                         if (bypass != null && bypass.body.isNotBlank()) {
+                            clearDeadFetchHostFailure(reqHost)
                             val mergedHeaders = JSONObject(respHeaders.toString())
                             if (bypass.cookieHeader.isNotBlank()) {
                                 mergedHeaders.put("set-cookie", bypass.cookieHeader)
@@ -1951,14 +2007,14 @@ class InbuiltNuvioJsEngine(
                                 put("body", bypass.body)
                             }.toString()
                         } else {
-                            deadFetchHostUntilMs[reqHost] = System.currentTimeMillis() + 10L * 60L * 1000L
+                            recordDeadFetchHostFailure(reqHost, 3L * 60L * 1000L, minStreak = 1)
                         }
                     } else if (respCode == 403 && reqHost.isNotBlank() && contentType.contains("text/html") && WebViewCloudflareBypass.isHardBlocked(bodyStr)) {
-                        deadFetchHostUntilMs[reqHost] = System.currentTimeMillis() + 10L * 60L * 1000L
+                        recordDeadFetchHostFailure(reqHost, 3L * 60L * 1000L, minStreak = 1)
                     } else if (respCode in setOf(502, 503, 521, 522, 523, 525, 526, 530) && reqHost.isNotBlank()) {
-                        deadFetchHostUntilMs[reqHost] = System.currentTimeMillis() + 8L * 60L * 1000L
+                        recordDeadFetchHostFailure(reqHost, 2L * 60L * 1000L, minStreak = 2)
                     } else if (respCode == 404 && !hasRangeProbe && method == "GET") {
-                        deadFetchUrlUntilMs[cleanFetchKey] = System.currentTimeMillis() + 5L * 60L * 1000L
+                        deadFetchUrlUntilMs[cleanFetchKey] = System.currentTimeMillis() + 3L * 60L * 1000L
                     }
                     return@withContext JSONObject().apply {
                         put("ok", respOk)
@@ -1971,7 +2027,8 @@ class InbuiltNuvioJsEngine(
                 } catch (e: Exception) {
                     lastErr = e
                     if ((e is java.net.UnknownHostException || e is java.net.SocketTimeoutException) && reqHost.isNotBlank()) {
-                        deadFetchHostUntilMs[reqHost] = System.currentTimeMillis() + if (e is java.net.UnknownHostException) 3L * 60L * 1000L else 90L * 1000L
+                        val cdMs = if (e is java.net.UnknownHostException) 45L * 1000L else 25L * 1000L
+                        recordDeadFetchHostFailure(reqHost, cdMs, minStreak = 2)
                         break
                     }
                     val isRetryableTimeout = e is java.io.InterruptedIOException ||

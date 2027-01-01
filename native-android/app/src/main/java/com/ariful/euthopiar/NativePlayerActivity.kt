@@ -747,17 +747,38 @@ class NativePlayerActivity : AppCompatActivity() {
                         }
                     } else {
                         val introSec = prefs.getSettingInt("intro_duration_sec", 85).coerceIn(15, 240) * 1_000L
+                        val outroSec = prefs.getSettingInt("outro_duration_sec", 90).coerceIn(30, 180) * 1_000L
                         val inFallbackIntro = realIntro == null && isEpisode && !skipIntroDismissed && !uiPipMode &&
                             uiCurrentPosMs in 20_000L..(20_000L + introSec + 25_000L)
-                        if (autoSkipOn && inFallbackIntro) {
-                            activeSkipSegment = null
-                            uiSkipPillLabel = "Skip Intro"
-                            uiSkipPillSource = ""
-                            uiSkipTargetMs = 20_000L + introSec
-                            uiShowSkipIntro = true
-                        } else {
-                            activeSkipSegment = null
-                            uiShowSkipIntro = false
+                        val fallbackOutroStartMs = (uiDurationMs - outroSec).coerceAtLeast(120_000L)
+                        val inFallbackOutro = realOutro == null && isEpisode && !skipOutroDismissed && !uiPipMode &&
+                            uiDurationMs > 300_000L && uiCurrentPosMs in fallbackOutroStartMs..(uiDurationMs - 14_000L)
+                        when {
+                            inFallbackIntro -> {
+                                activeSkipSegment = null
+                                uiSkipPillLabel = "Skip Intro"
+                                uiSkipPillSource = ""
+                                uiSkipTargetMs = 20_000L + introSec
+                                if (autoSkipOn && !autoSkippedIntroOnce) {
+                                    autoSkippedIntroOnce = true
+                                    skipIntroDismissed = true
+                                    uiShowSkipIntro = false
+                                    performSeekToPositionMs(uiSkipTargetMs)
+                                } else {
+                                    uiShowSkipIntro = true
+                                }
+                            }
+                            inFallbackOutro -> {
+                                activeSkipSegment = null
+                                uiSkipPillLabel = "Skip Outro"
+                                uiSkipPillSource = ""
+                                uiSkipTargetMs = uiDurationMs
+                                uiShowSkipIntro = true
+                            }
+                            else -> {
+                                activeSkipSegment = null
+                                uiShowSkipIntro = false
+                            }
                         }
                     }
 
@@ -773,13 +794,18 @@ class NativePlayerActivity : AppCompatActivity() {
                         preloadNextEpisodeInBackground()
                     }
 
-                    // In-player 10-second Next Episode Auto-Countdown card near end of TV/anime episode
+                    // In-player 10-second Next Episode Auto-Countdown card in the final 16s
+                    // (or after a real outro ends) so Skip Outro stays visible during credits
+                    val pastRealOutro = realOutro != null &&
+                        realOutro.endMs < uiDurationMs - 20_000L &&
+                        uiCurrentPosMs >= realOutro.endMs - 1_500L &&
+                        remainingMs <= 30_000L
                     val inNextWindow = isEpisode &&
                         !uiPipMode &&
                         !nextEpCancelled &&
                         !nextEpLaunched &&
                         uiDurationMs > 180_000L &&
-                        ((realOutro != null && uiCurrentPosMs >= realOutro.startMs) || remainingMs <= 16_000L)
+                        (remainingMs <= 16_000L || pastRealOutro)
                     if (inNextWindow) {
                         if (!uiShowNextEpCard) {
                             uiShowNextEpCard = true
@@ -797,7 +823,7 @@ class NativePlayerActivity : AppCompatActivity() {
                                 }
                             }
                         }
-                    } else if (uiShowNextEpCard && remainingMs > 25_000L && (realOutro == null || uiCurrentPosMs < realOutro.startMs - 5_000L)) {
+                    } else if (uiShowNextEpCard && remainingMs > 25_000L && !pastRealOutro) {
                         uiShowNextEpCard = false
                         uiNextEpCountdownSec = 10
                         nextEpCountdownAccumMs = 0L
@@ -3867,10 +3893,21 @@ class NativePlayerActivity : AppCompatActivity() {
                             } else {
                                 currentPlaybackPositionMs() + prefs.getSettingInt("intro_duration_sec", 85).coerceIn(15, 240) * 1_000L
                             }
+                            val isOutroSkip = seg?.type == "outro" || uiSkipPillLabel == "Skip Outro"
                             val target = if (dur > 0L) req.coerceAtMost(dur) else req
-                            performSeekToPositionMs(target)
-                            if (seg?.type == "outro") skipOutroDismissed = true else skipIntroDismissed = true
-                            uiShowSkipIntro = false
+                            if (isOutroSkip) {
+                                skipOutroDismissed = true
+                                uiShowSkipIntro = false
+                                if (!isLive && seasonNumber > 0 && episodeNumber > 0 && dur > 0L && (dur - target) <= 25_000L) {
+                                    launchNextEpisode()
+                                } else {
+                                    performSeekToPositionMs(target)
+                                }
+                            } else {
+                                performSeekToPositionMs(target)
+                                skipIntroDismissed = true
+                                uiShowSkipIntro = false
+                            }
                         }
                         .padding(horizontal = 16.dp, vertical = 9.dp)
                 ) {
@@ -4563,7 +4600,7 @@ class NativePlayerActivity : AppCompatActivity() {
                                     }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         GlassPillButton(
                                             label = "-0.5s",
@@ -4571,9 +4608,19 @@ class NativePlayerActivity : AppCompatActivity() {
                                             onClick = { adjustSubtitleDelay(-500L) }
                                         )
                                         GlassPillButton(
-                                            label = "Reset",
+                                            label = "-0.1s",
                                             modifier = Modifier.weight(1f),
+                                            onClick = { adjustSubtitleDelay(-100L) }
+                                        )
+                                        GlassPillButton(
+                                            label = "Reset",
+                                            modifier = Modifier.weight(0.9f),
                                             onClick = { adjustSubtitleDelay(0L, reset = true) }
+                                        )
+                                        GlassPillButton(
+                                            label = "+0.1s",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { adjustSubtitleDelay(100L) }
                                         )
                                         GlassPillButton(
                                             label = "+0.5s",

@@ -4073,6 +4073,21 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
     }
 
+    fun resetAllProviderCooldowns(): Int {
+        val clearedScrapers = runCatching { nuvioEngine().resetAllQuarantines() }.getOrDefault(0)
+        val clearedHosts = sharedHostCooldownUntilMs.size
+        sharedHostCooldownUntilMs.clear()
+        sharedHostTimeoutStreak.clear()
+        sharedStremioBodyCache.clear()
+        sharedResolvedStreamsCache.clear()
+        cncVerseCooldownUntilMs = 0L
+        cncVerseLastCallAtMs = 0L
+        backendCircuitDownUntilMs = 0L
+        runCatching { com.ariful.euthopiar.engine.StreamAcceleratorEngine.clearAllHostHealth() }
+        runCatching { PlayerPlaybackNetworking.clearNegativeDnsCache() }
+        return clearedScrapers + clearedHosts
+    }
+
     fun resolveStreamsProgressive(
         target: ServerPickerTarget,
         forceRefresh: Boolean = false
@@ -4086,6 +4101,9 @@ class AvoRepository(private val prefs: AppPreferences) {
         val isAnimeMedia = isLikelyAnimeItem(item)
         val targetAltTitlesKey = "${item.mediaType.value}:${item.id}"
         val cacheKey = "${item.mediaType.value}:${item.id}:s${if (item.mediaType == MediaType.TV) season else 0}:e${if (item.mediaType == MediaType.TV) episode else 0}:direct"
+        if (forceRefresh) {
+            resetAllProviderCooldowns()
+        }
         val cacheEntry = if (!forceRefresh) sharedResolvedStreamsCache[cacheKey] else null
         val cacheAgeMs = if (cacheEntry != null) System.currentTimeMillis() - cacheEntry.first else Long.MAX_VALUE
         if (cacheEntry != null && cacheEntry.second.sources.isNotEmpty() && cacheAgeMs < RESOLVED_STREAMS_STALE_TTL_MS) {
@@ -4602,6 +4620,113 @@ class AvoRepository(private val prefs: AppPreferences) {
                     } catch (c: kotlinx.coroutines.CancellationException) {
                         throw c
                     } catch (_: Throwable) {
+                    }
+                }
+            }
+        }
+        // Automatic unquarantined recovery pass when primary waves produced zero playable streams
+        val isEmptyAfterPrimary = mutex.withLock { accumulatedSources.isEmpty() }
+        if (isEmptyAfterPrimary) {
+            sharedHostCooldownUntilMs.clear()
+            sharedHostTimeoutStreak.clear()
+            cncVerseCooldownUntilMs = 0L
+            runCatching { PlayerPlaybackNetworking.clearNegativeDnsCache() }
+            runCatching { localNuvioEngine.resetAllQuarantines() }
+            coroutineScope {
+                val recoveryImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
+                    ?: sharedImdbCache[targetAltTitlesKey]
+                    ?: withTimeoutOrNull(2_000L) { resolveImdbId(item) }.orEmpty()
+                val recoveryKitsu = if (isAnimeMedia) {
+                    sharedKitsuCache[targetAltTitlesKey]
+                        ?: withTimeoutOrNull(1_500L) { resolveAnimeKitsuId(item, recoveryImdb.ifBlank { null }) }.orEmpty()
+                } else {
+                    ""
+                }
+                val recoveryAlts = sharedAnimeAltTitlesCache[targetAltTitlesKey].orEmpty()
+                if (directStremioAddons.isNotEmpty()) {
+                    val recEpMap = EpisodeMappingInfo(
+                        imdbId = recoveryImdb.ifBlank { null },
+                        kitsuId = recoveryKitsu.ifBlank { null }
+                    )
+                    launch {
+                        directStremioAddons.take(4).map { addon ->
+                            async {
+                                try {
+                                    val list = queryStremioAddon(
+                                        addon,
+                                        target,
+                                        recoveryImdb.ifBlank { null },
+                                        recEpMap,
+                                        null,
+                                        kitsuId = recoveryKitsu.ifBlank { null }
+                                    )
+                                    if (list.isNotEmpty()) {
+                                        emitBatch(list, emptyList(), forceEmit = true)
+                                    }
+                                } catch (c: kotlinx.coroutines.CancellationException) {
+                                    throw c
+                                } catch (_: Throwable) {
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                }
+                if (allNuvioUrls.isNotEmpty()) {
+                    launch {
+                        try {
+                            localNuvioEngine.resolveStreams(
+                                manifestUrls = allNuvioUrls,
+                                tmdbId = item.id,
+                                mediaType = item.mediaType.value,
+                                title = item.title,
+                                season = season,
+                                episode = episode,
+                                isAnime = isAnimeMedia,
+                                lane = "instant",
+                                disabledIds = disabledIds,
+                                claimedScriptKeys = null,
+                                year = year,
+                                imdbId = recoveryImdb,
+                                originalLanguage = item.originalLanguage,
+                                altTitles = recoveryAlts,
+                                kitsuId = recoveryKitsu,
+                                ignoreQuarantine = true,
+                                onBatch = { batch ->
+                                    if (batch.sources.isNotEmpty() || batch.subtitles.isNotEmpty()) {
+                                        emitBatch(batch.sources, batch.subtitles, forceEmit = true)
+                                    }
+                                }
+                            )
+                            val stillEmpty = mutex.withLock { accumulatedSources.isEmpty() }
+                            if (stillEmpty && hindiPriorityUrls.isNotEmpty()) {
+                                localNuvioEngine.resolveStreams(
+                                    manifestUrls = hindiPriorityUrls,
+                                    tmdbId = item.id,
+                                    mediaType = item.mediaType.value,
+                                    title = item.title,
+                                    season = season,
+                                    episode = episode,
+                                    isAnime = isAnimeMedia,
+                                    lane = "fast",
+                                    disabledIds = disabledIds,
+                                    claimedScriptKeys = null,
+                                    year = year,
+                                    imdbId = recoveryImdb,
+                                    originalLanguage = item.originalLanguage,
+                                    altTitles = recoveryAlts,
+                                    kitsuId = recoveryKitsu,
+                                    ignoreQuarantine = true,
+                                    onBatch = { batch ->
+                                        if (batch.sources.isNotEmpty() || batch.subtitles.isNotEmpty()) {
+                                            emitBatch(batch.sources, batch.subtitles, forceEmit = true)
+                                        }
+                                    }
+                                )
+                            }
+                        } catch (c: kotlinx.coroutines.CancellationException) {
+                            throw c
+                        } catch (_: Throwable) {
+                        }
                     }
                 }
             }

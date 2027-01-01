@@ -541,6 +541,55 @@ class AppPreferences(context: Context) {
         prefs.edit().putString(profileKey("pinned_favorites_json"), arr.toString()).apply()
     }
 
+    fun episodeWatchedKey(mediaId: Int, season: Int, episode: Int): String =
+        "$mediaId:s$season:e$episode"
+
+    fun getWatchedEpisodeKeys(): Set<String> {
+        val raw = prefs.getString(profileKey("watched_episodes_json"), null) ?: return emptySet()
+        return try {
+            val arr = JSONArray(raw)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i)
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+        } catch (_: Exception) {
+            emptySet()
+        }
+    }
+
+    private fun saveWatchedEpisodeKeys(keys: Set<String>) {
+        val capped = keys.toList().takeLast(2_000)
+        prefs.edit().putString(profileKey("watched_episodes_json"), JSONArray(capped).toString()).apply()
+    }
+
+    fun setEpisodeWatched(mediaId: Int, season: Int, episode: Int, watched: Boolean): Set<String> {
+        val key = episodeWatchedKey(mediaId, season, episode)
+        val next = getWatchedEpisodeKeys().toMutableSet()
+        if (watched) next.add(key) else next.remove(key)
+        saveWatchedEpisodeKeys(next)
+        return next
+    }
+
+    fun toggleEpisodeWatched(mediaId: Int, season: Int, episode: Int): Set<String> {
+        val key = episodeWatchedKey(mediaId, season, episode)
+        val next = getWatchedEpisodeKeys().toMutableSet()
+        if (!next.add(key)) next.remove(key)
+        saveWatchedEpisodeKeys(next)
+        return next
+    }
+
+    fun markSeasonWatched(mediaId: Int, season: Int, episodeNumbers: List<Int>, watched: Boolean): Set<String> {
+        val next = getWatchedEpisodeKeys().toMutableSet()
+        episodeNumbers.forEach { ep ->
+            val key = episodeWatchedKey(mediaId, season, ep)
+            if (watched) next.add(key) else next.remove(key)
+        }
+        saveWatchedEpisodeKeys(next)
+        return next
+    }
+
     fun getContinueWatching(): List<WatchProgressItem> {
         val raw = prefs.getString(profileKey("continue_watching_json"), null) ?: return emptyList()
         return try {

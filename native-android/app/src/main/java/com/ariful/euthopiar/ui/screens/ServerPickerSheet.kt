@@ -66,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.channels.Channel
@@ -189,6 +190,7 @@ fun ServerPickerSheet(
         mutableStateOf(prefs.getSettingBoolean("default_prefer_hindi_dual", false))
     }
     var selectedSourceKey by remember(target) { mutableStateOf<String?>(null) }
+    var lastResolveError by remember(target) { mutableStateOf<String?>(null) }
     var refreshSeed by remember(target) { mutableIntStateOf(0) }
     var preloadedRefreshTick by remember(target) { mutableIntStateOf(0) }
     val multiPartPrewarmed = remember(target, refreshSeed) { ConcurrentHashMap.newKeySet<String>() }
@@ -199,6 +201,7 @@ fun ServerPickerSheet(
         isFastLoading = sources.isEmpty() || forceRefresh
         isFullScanning = true
         isBenchmarking = false
+        lastResolveError = null
         if (forceRefresh) {
             sources = emptyList()
             subtitles = emptyList()
@@ -338,7 +341,11 @@ fun ServerPickerSheet(
                 sortFlushSignal.close()
                 processorJob.join()
             }
-        } catch (_: Exception) {
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: Exception) {
+            lastResolveError = e.message?.takeIf { it.isNotBlank() }?.take(140)
+                ?: "Unable to reach streaming providers."
         } finally {
             sortFlushSignal.close()
         }
@@ -352,11 +359,17 @@ fun ServerPickerSheet(
         }.take(24)
         if (remainingUnprobed.isNotEmpty()) {
             isBenchmarking = true
-            remainingUnprobed.chunked(12).forEach { chunk ->
-                val probed = benchmarkServerSources(chunk)
-                probed.forEach { p -> probedByUrl[p.url.trim()] = p }
+            try {
+                remainingUnprobed.chunked(12).forEach { chunk ->
+                    val probed = benchmarkServerSources(chunk)
+                    probed.forEach { p -> probedByUrl[p.url.trim()] = p }
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Exception) {
+            } finally {
+                isBenchmarking = false
             }
-            isBenchmarking = false
         }
         val finalRaw = latestRawRef.get().ifEmpty { sources }
         if (finalRaw.isNotEmpty() && (remainingUnprobed.isNotEmpty() || probedByUrl.isNotEmpty())) {
@@ -482,19 +495,25 @@ fun ServerPickerSheet(
         filteredSources.mapNotNull { it.responseMs ?: it.pingMs }.filter { it > 0L }.minOrNull()
     }
     val bestQualityLabel = remember(filteredSources) {
-        val bestRank = filteredSources.maxOfOrNull { websiteQualityRank(it.quality) } ?: 2
-        when {
-            bestRank >= 4 -> "4K"
-            bestRank == 3 -> "1080p"
-            bestRank == 2 -> "720p"
-            else -> "480p"
+        if (filteredSources.isEmpty()) {
+            "—"
+        } else {
+            val bestRank = filteredSources.maxOfOrNull { websiteQualityRank(it.quality) } ?: 2
+            when {
+                bestRank >= 4 -> "4K"
+                bestRank == 3 -> "1080p"
+                bestRank == 2 -> "720p"
+                else -> "480p"
+            }
         }
     }
-    val healthLabel = remember(filteredSources, fastestLatencyMs) {
+    val healthLabel = remember(filteredSources, fastestLatencyMs, isFullScanning, lastResolveError) {
         val reachableCount = filteredSources.count { it.isReachable == true }
         val ms = fastestLatencyMs
         when {
-            filteredSources.isEmpty() -> "Scanning"
+            filteredSources.isEmpty() && isFullScanning -> "Scanning"
+            filteredSources.isEmpty() && lastResolveError != null -> "Error"
+            filteredSources.isEmpty() -> "Offline"
             (ms != null && ms <= 120L) || reachableCount >= 2 || filteredSources.any(::isFastDirectShowcaseSource) -> "Excellent"
             reachableCount >= 1 || (ms != null && ms <= 250L) -> "Good"
             else -> "Stable"
@@ -503,6 +522,8 @@ fun ServerPickerSheet(
     val healthColor = when (healthLabel) {
         "Excellent", "Good" -> Color(0xFF22C55E)
         "Stable" -> Color(0xFFFACC15)
+        "Offline" -> Color(0xFFF59E0B)
+        "Error" -> Color(0xFFEF4444)
         else -> subtleText
     }
 
@@ -563,8 +584,8 @@ fun ServerPickerSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                     val subtitleDisplay = when {
-                        isFastLoading && sources.isEmpty() -> "Finding fastest streams for smooth playback..."
-                        else -> "Choose the best server for smooth playback"
+                        isFastLoading && sources.isEmpty() -> "Finding fastest servers..."
+                        else -> "Tap a server to select & play"
                     }
                     Text(
                         text = subtitleDisplay,
@@ -603,7 +624,12 @@ fun ServerPickerSheet(
                             .clip(CircleShape)
                             .background(cardBg)
                             .border(1.dp, cardBorder, CircleShape)
-                            .clickable { refreshSeed++ },
+                            .clickable {
+                                repository.resetAllProviderCooldowns()
+                                hideUnverifiedOrDead = false
+                                lastResolveError = null
+                                refreshSeed++
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -786,6 +812,21 @@ fun ServerPickerSheet(
                     }
                 } else if (filteredSources.isEmpty() && !isFullScanning) {
                     item(key = "noServers") {
+                        val healthSummary = remember(sources.size, refreshSeed, isFullScanning) {
+                            AvoRepository.nuvioEngine().getScraperHealthSummary()
+                        }
+                        val emptyTitle = when {
+                            sources.isNotEmpty() -> "No servers match your filters."
+                            lastResolveError != null -> "Couldn't load servers."
+                            else -> "No playable servers found."
+                        }
+                        val emptyBody = when {
+                            sources.isNotEmpty() -> "Reset filters to show all ${sources.size} available servers."
+                            lastResolveError != null -> "$lastResolveError\nCheck your connection or retry all providers."
+                            healthSummary.quarantinedCount > 0 ->
+                                "${healthSummary.quarantinedCount} scrapers were temporarily paused after errors. Tap Retry to clear cooldowns and re-scan."
+                            else -> "Providers returned no streams for this title right now. Check internet/DNS settings or tap Retry All Providers."
+                        }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -797,15 +838,16 @@ fun ServerPickerSheet(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "No matching servers found.",
+                                text = emptyTitle,
                                 color = Color.White,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "Try resetting filters or refreshing providers.",
+                                text = emptyBody,
                                 color = subtleText,
-                                fontSize = 12.sp
+                                fontSize = 12.sp,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
                             )
                             Box(
                                 modifier = Modifier
@@ -815,6 +857,9 @@ fun ServerPickerSheet(
                                         selectedLanguage = "All"
                                         activeTypeFilter = "All"
                                         activeQualityFilter = "All"
+                                        hideUnverifiedOrDead = false
+                                        lastResolveError = null
+                                        repository.resetAllProviderCooldowns()
                                         refreshSeed++
                                     }
                                     .padding(horizontal = 18.dp, vertical = 9.dp)
@@ -915,9 +960,18 @@ fun ServerPickerSheet(
                     Spacer(Modifier.width(5.dp))
                     Column {
                         Text("Fastest Response", color = subtleText, fontSize = 10.sp, maxLines = 1)
+                        val fastestText = when {
+                            fastestLatencyMs != null -> "$fastestLatencyMs ms"
+                            isFullScanning || filteredSources.isNotEmpty() -> "Ready"
+                            else -> "—"
+                        }
+                        val fastestColor = when {
+                            fastestLatencyMs != null || filteredSources.isNotEmpty() -> Color(0xFF22C55E)
+                            else -> subtleText
+                        }
                         Text(
-                            text = fastestLatencyMs?.let { "$it ms" } ?: "Ready",
-                            color = Color(0xFF22C55E),
+                            text = fastestText,
+                            color = fastestColor,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1

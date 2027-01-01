@@ -59,7 +59,7 @@ object PlayerPlaybackNetworking {
     private val dnsRefreshing = ConcurrentHashMap.newKeySet<String>()
     private const val DNS_CACHE_TTL_MS = 30 * 60 * 1000L
     private const val DNS_STALE_MAX_MS = 6 * 60 * 60 * 1000L
-    private const val DNS_NEGATIVE_TTL_MS = 45 * 1000L
+    private const val DNS_NEGATIVE_TTL_MS = 15 * 1000L
 
     private val DEFAULT_PREWARM_HOSTS = listOf(
         "api.themoviedb.org",
@@ -123,7 +123,12 @@ object PlayerPlaybackNetworking {
         if (configuredDohProvider != normalized) {
             configuredDohProvider = normalized
             dnsCache.clear()
+            dnsNegativeCache.clear()
         }
+    }
+
+    fun clearNegativeDnsCache() {
+        dnsNegativeCache.clear()
     }
 
     fun prewarmCriticalDnsAsync(extraHosts: List<String> = emptyList()) {
@@ -196,7 +201,7 @@ object PlayerPlaybackNetworking {
                 // Probe System DNS first without wasting a second thread sleeping in DoH; fall back immediately on error/empty/timeout
                 val sysFuture = dnsWorkerPool.submit<List<InetAddress>> { Dns.SYSTEM.lookup(hostname) }
                 val sys = try {
-                    sysFuture.get(380L, TimeUnit.MILLISECONDS)
+                    sysFuture.get(950L, TimeUnit.MILLISECONDS)
                 } catch (_: Throwable) {
                     sysFuture.cancel(true)
                     emptyList()

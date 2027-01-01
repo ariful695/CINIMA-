@@ -35,6 +35,11 @@ import java.util.concurrent.TimeoutException
 class AvoApplication : Application(), ImageLoaderFactory {
 
     companion object {
+        const val CRASH_LOGS_FILE = "crash_logs.txt"
+        const val LAST_CRASH_FILE = "last_crash.txt"
+        const val CRASH_LOG_DELIMITER = "\n===== CRASH_ENTRY =====\n"
+        private const val MAX_CRASH_ENTRIES = 5
+
         @Volatile
         private var appContextRef: android.content.Context? = null
 
@@ -156,8 +161,23 @@ class AvoApplication : Application(), ImageLoaderFactory {
             runCatching {
                 val sw = StringWriter()
                 throwable.printStackTrace(PrintWriter(sw))
-                val report = "Time: ${Date()}\nThread: ${thread.name}\n$sw"
-                File(filesDir, "last_crash.txt").writeText(report.take(32_000))
+                val header = buildString {
+                    append("Time: ${Date()}\n")
+                    append("App: ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})\n")
+                    append("Device: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} (Android ${android.os.Build.VERSION.RELEASE} / API ${android.os.Build.VERSION.SDK_INT})\n")
+                    append("Thread: ${thread.name}\n")
+                }
+                val report = (header + sw.toString()).take(24_000)
+                File(filesDir, LAST_CRASH_FILE).writeText(report)
+                val historyFile = File(filesDir, CRASH_LOGS_FILE)
+                val existing = if (historyFile.exists()) {
+                    historyFile.readText()
+                        .split(CRASH_LOG_DELIMITER)
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                } else emptyList()
+                val updated = (listOf(report.trim()) + existing).take(MAX_CRASH_ENTRIES)
+                historyFile.writeText(updated.joinToString(CRASH_LOG_DELIMITER).take(64_000))
             }
             previous?.uncaughtException(thread, throwable)
         }

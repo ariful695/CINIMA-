@@ -40,6 +40,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -119,6 +121,10 @@ fun MediaDetailsScreen(
 ) {
     val accent = LocalAccentColor.current
     val context = LocalContext.current
+    val prefs = remember(context) { com.ariful.euthopiar.data.AppPreferences(context) }
+    var watchedKeys by remember(seedItem.id, seedItem.mediaType) {
+        mutableStateOf(prefs.getWatchedEpisodeKeys())
+    }
     val dlEngine = remember(context) { com.ariful.euthopiar.downloads.UniversalDownloadEngine.getInstance(context) }
     val allDownloadJobs by dlEngine.jobs.collectAsState()
     val movieDownloadJob = remember(allDownloadJobs, seedItem.id, seedItem.mediaType) {
@@ -881,6 +887,53 @@ fun MediaDetailsScreen(
                     }
                 }
 
+                if (!isLoadingSeason && episodes.isNotEmpty()) {
+                    item(key = "seasonWatchedBar") {
+                        val distinctEps = episodes.distinctBy { "${it.seasonNumber}-${it.episodeNumber}" }
+                        val watchedCount = distinctEps.count {
+                            prefs.episodeWatchedKey(activeItem.id, it.seasonNumber, it.episodeNumber) in watchedKeys
+                        }
+                        val allWatched = watchedCount == distinctEps.size
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "$watchedCount / ${distinctEps.size} watched",
+                                color = if (allWatched) Color(0xFF6EE7B7) else AvoColors.TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (allWatched) "Reset Season" else "Mark Season Watched",
+                                color = if (allWatched) AvoColors.TextSecondary else Color(0xFF6EE7B7),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (allWatched) Color.White.copy(alpha = 0.08f) else Color(0x2210B981))
+                                    .border(
+                                        1.dp,
+                                        if (allWatched) Color.White.copy(alpha = 0.16f) else Color(0x5534D399),
+                                        RoundedCornerShape(999.dp)
+                                    )
+                                    .clickable {
+                                        watchedKeys = prefs.markSeasonWatched(
+                                            mediaId = activeItem.id,
+                                            season = selectedSeason,
+                                            episodeNumbers = distinctEps.map { it.episodeNumber },
+                                            watched = !allWatched
+                                        )
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
                 if (isLoadingSeason) {
                     items(4) {
                         ShimmerBox(
@@ -905,9 +958,14 @@ fun MediaDetailsScreen(
                         key = { "ep-${it.seasonNumber}-${it.episodeNumber}" },
                         contentType = { "episode" }
                     ) { ep ->
+                        val epWatched = prefs.episodeWatchedKey(activeItem.id, ep.seasonNumber, ep.episodeNumber) in watchedKeys
                         EpisodeCardRow(
                             episode = ep,
                             downloadJob = episodeJobsMap[ep.episodeNumber],
+                            isWatched = epWatched,
+                            onToggleWatched = {
+                                watchedKeys = prefs.toggleEpisodeWatched(activeItem.id, ep.seasonNumber, ep.episodeNumber)
+                            },
                             onPlay = {
                                 onSelectTargetToPlay(
                                     ServerPickerTarget(
@@ -1290,6 +1348,8 @@ fun MediaDetailsScreen(
 private fun EpisodeCardRow(
     episode: Episode,
     downloadJob: com.ariful.euthopiar.downloads.DownloadJob? = null,
+    isWatched: Boolean = false,
+    onToggleWatched: () -> Unit = {},
     onPlay: () -> Unit,
     onDownload: () -> Unit = {}
 ) {
@@ -1340,6 +1400,23 @@ private fun EpisodeCardRow(
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold
                 )
+            }
+            if (isWatched) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(5.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xD9065F46))
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "WATCHED",
+                        color = Color(0xFF6EE7B7),
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
             }
             if (downloadJob != null) {
                 val isDone = downloadJob.state == com.ariful.euthopiar.downloads.DownloadState.COMPLETED
@@ -1397,13 +1474,33 @@ private fun EpisodeCardRow(
         }
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .then(rememberSpringTapModifier(onClick = onToggleWatched, scaleDown = 0.88f))
+                    .clip(CircleShape)
+                    .background(if (isWatched) Color(0xFF10B981).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f))
+                    .border(
+                        1.dp,
+                        if (isWatched) Color(0xFF34D399).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.16f),
+                        CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isWatched) Icons.Rounded.CheckCircle else Icons.Rounded.CheckCircleOutline,
+                    contentDescription = if (isWatched) "Watched" else "Mark Watched",
+                    tint = if (isWatched) Color(0xFF6EE7B7) else Color.White.copy(alpha = 0.72f),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
             val epSaved = downloadJob?.state == com.ariful.euthopiar.downloads.DownloadState.COMPLETED
             Box(
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(30.dp)
                     .then(rememberSpringTapModifier(onClick = onDownload, scaleDown = 0.88f))
                     .clip(CircleShape)
                     .background(if (epSaved) Color(0xFF10B981).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f))
@@ -1414,17 +1511,17 @@ private fun EpisodeCardRow(
                     imageVector = if (epSaved) Icons.Rounded.Check else Icons.Rounded.Download,
                     contentDescription = if (epSaved) "Saved Offline" else "Download Episode",
                     tint = if (epSaved) Color(0xFF6EE7B7) else Color.White,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
                 )
             }
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(32.dp)
                     .clip(CircleShape)
                     .background(accent),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.PlayArrow, "Play Episode", tint = Color.White, modifier = Modifier.size(20.dp))
+                Icon(Icons.Rounded.PlayArrow, "Play Episode", tint = Color.White, modifier = Modifier.size(18.dp))
             }
         }
     }
