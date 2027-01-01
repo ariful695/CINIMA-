@@ -46,8 +46,9 @@ private class ProbeTiming {
 
 private val sharedProbeClient: OkHttpClient by lazy {
     PlayerPlaybackNetworking.probeHttpClient.newBuilder()
-        .connectTimeout(2, TimeUnit.SECONDS)
-        .readTimeout(2_500, TimeUnit.MILLISECONDS)
+        .connectTimeout(1_600, TimeUnit.MILLISECONDS)
+        .readTimeout(2_000, TimeUnit.MILLISECONDS)
+        .callTimeout(2_800, TimeUnit.MILLISECONDS)
         .eventListenerFactory { call ->
             val timing = call.request().tag(ProbeTiming::class.java)
             object : EventListener() {
@@ -76,9 +77,9 @@ internal suspend fun benchmarkServerSources(sources: List<StreamSource>): List<S
     val probeIndices = sources.mapIndexedNotNull { idx, source ->
         val clean = source.url.trim()
         if (!isP2pSource(source) && (clean.startsWith("https://", true) || clean.startsWith("http://", true))) idx else null
-    }.take(12).toSet()
+    }.take(16).toSet()
 
-    val gate = Semaphore(6)
+    val gate = Semaphore(8)
     sources.mapIndexed { idx, source ->
         async {
             if (!probeIndices.contains(idx)) {
@@ -96,7 +97,7 @@ internal suspend fun benchmarkServerSources(sources: List<StreamSource>): List<S
                         val requestBuilder = Request.Builder()
                             .url(cleanUrl)
                             .get()
-                            .header("Range", "bytes=0-16383")
+                            .header("Range", "bytes=0-8191")
                             .tag(ProbeTiming::class.java, timing)
                         safeHeaders.forEach { (key, value) -> requestBuilder.header(key, value) }
 
@@ -138,10 +139,10 @@ internal suspend fun benchmarkServerSources(sources: List<StreamSource>): List<S
                             var isHtmlOrJson = false
                             val readStartedAt = System.nanoTime()
                             response.body?.byteStream()?.use { input ->
-                                val buffer = ByteArray(16 * 1024)
+                                val buffer = ByteArray(8 * 1024)
                                 var firstChunkChecked = false
-                                while (bytesRead < 16L * 1024L) {
-                                    val remaining = (16L * 1024L - bytesRead).coerceAtMost(buffer.size.toLong()).toInt()
+                                while (bytesRead < 8L * 1024L) {
+                                    val remaining = (8L * 1024L - bytesRead).coerceAtMost(buffer.size.toLong()).toInt()
                                     val count = input.read(buffer, 0, remaining)
                                     if (count <= 0) break
                                     if (!firstChunkChecked) {
@@ -160,13 +161,15 @@ internal suspend fun benchmarkServerSources(sources: List<StreamSource>): List<S
                             }
                             val elapsedMs = ((System.nanoTime() - readStartedAt) / 1_000_000L).coerceAtLeast(1L)
                             val speed = if (!isHtmlOrJson && bytesRead > 0L) (bytesRead * 1000L / elapsedMs / 1024L).coerceAtLeast(1L) else 0L
+                            val reachable = !isHtmlOrJson && (bytesRead > 0L || response.isSuccessful)
+                            StreamAcceleratorEngine.recordProbeOutcome(cleanUrl, reachable, headerTimeMs, response.code)
                             source.copy(
                                 format = detectedFormat,
                                 pingMs = headerTimeMs,
                                 connectMs = connectMs,
                                 responseMs = headerTimeMs,
                                 speedKbps = speed,
-                                isReachable = !isHtmlOrJson && (bytesRead > 0L || response.isSuccessful)
+                                isReachable = reachable
                             )
                         }
                     } catch (_: Exception) {
@@ -221,7 +224,30 @@ internal fun websiteQualityRank(value: String): Int {
     val q = value.uppercase()
     return when { q.contains("4K") || q.contains("2160") -> 4; q.contains("1080") || q.contains("FHD") -> 3; q.contains("720") -> 2; q.contains("480") || q.contains("360") -> 1; else -> 2 }
 }
+internal fun isEuthopiarSource(source: StreamSource): Boolean {
+    val hay = "${source.providerName} ${source.id} ${source.note.orEmpty()} ${source.url}".lowercase()
+    return hay.contains("euthopiar") ||
+        hay.contains("thearcreactorguy") ||
+        source.id.startsWith("nuvio-euthopiar", true) ||
+        source.id.startsWith("nuvio-local-movy", true) ||
+        source.id.startsWith("nuvio-local-bingr", true) ||
+        source.id.startsWith("nuvio-local-4khdhub", true) ||
+        source.id.startsWith("nuvio-local-net77", true) ||
+        source.id.startsWith("nuvio-local-uhdmovies", true) ||
+        source.id.startsWith("nuvio-local-freekz", true) ||
+        source.id.startsWith("nuvio-local-vegamovies", true) ||
+        source.id.startsWith("nuvio-local-7movies", true) ||
+        source.id.startsWith("nuvio-local-fmovies", true) ||
+        source.id.startsWith("nuvio-local-hdhub4u", true) ||
+        source.id.startsWith("nuvio-local-netout", true) ||
+        source.id.startsWith("nuvio-local-arrowtv", true) ||
+        source.id.startsWith("nuvio-local-racz", true) ||
+        source.id.startsWith("nuvio-local-1tamilmv", true) ||
+        source.id.startsWith("nuvio-local-movies4u", true)
+}
+
 internal fun websiteSourceType(source: StreamSource): String {
+    if (isEuthopiarSource(source)) return "Euthopiar"
     if (source.id.startsWith("yt-", true) || source.url.startsWith("stremio-lazy://yt|", true) || source.providerName.contains("(YouTube)", true)) return "YouTube"
     if (source.id.startsWith("cs-", true)) return "CloudStream"
     if (source.id.startsWith("nuvio-", true)) return "Nuvio"
@@ -270,10 +296,12 @@ internal fun isDirectMp4Source(source: StreamSource): Boolean {
 }
 internal fun isFastDirectShowcaseSource(source: StreamSource): Boolean {
     if (isP2pSource(source) || !source.isDirectPlayable) return false
+    if (isEuthopiarSource(source)) return true
     val hay = "${source.providerName} ${source.id} ${source.label} ${source.note.orEmpty()} ${source.url}".lowercase()
     if (hay.contains("stravo") || hay.contains("hyper.stravo") || source.id.contains("hyper", true) || hay.contains("hakunaymatata")) return false
     if (source.format.equals("youtube", true) || source.id.startsWith("yt-", true)) return false
     return isPlavioHdSource(source) ||
+        hay.contains("euthopiar") ||
         hay.contains("cncverse") ||
         hay.contains("cinezo") ||
         hay.contains("netmirror") ||
@@ -361,12 +389,13 @@ private fun autoplayTier(source: StreamSource): Int {
     val hay = "${source.providerName} ${source.id} ${source.url}".lowercase()
     val isStravoOrMoviebox = hay.contains("stravo") || hay.contains("hyper") || hay.contains("hakunaymatata")
     val isShowcase = isFastDirectShowcaseSource(source)
+    val isEuthopiar = isEuthopiarSource(source)
     val directMp4 = isDirectMp4Source(source)
     val isFastDirect = isPriorityDirectSource(source)
     val isRemux = source.url.contains("remux=1", ignoreCase = true)
     return when {
         isStravoOrMoviebox -> 4 // Demoted out of first-tier to late fallback behind all real direct providers
-        isShowcase && !isRemux -> 0 // PALVIO, cncverse, cinezo, net mirror, 7 clouds, 4khdhub always at the very top
+        (isEuthopiar || isShowcase) && !isRemux -> 0 // Euthopiar, PALVIO, cncverse, cinezo, net mirror, 7 clouds, 4khdhub always at the very top
         (directMp4 || isFastDirect) && !isRemux -> 1 // Fastest direct MP4 or HLS CDN
         source.isDirectPlayable && !isRemux -> 2 // Other direct HTTP playable stream
         !isRemux -> 3
@@ -389,6 +418,7 @@ internal fun sortSourcesLikeWebsite(
                     false -> 2
                 }
             }
+            .thenBy { StreamAcceleratorEngine.computeFastStartPenalty(it) }
             .thenBy { if (isFastDirectShowcaseSource(it)) 0 else 1 }
             .thenBy { it.responseMs ?: it.pingMs ?: Long.MAX_VALUE } // Lowest exact measured latency wins
             .thenBy { sizeStartupPenalty(it, preferredQuality) }

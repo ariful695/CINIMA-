@@ -185,7 +185,7 @@ fun ServerPickerSheet(
     var selectedLanguage by remember(target) { mutableStateOf("All") }
     var activeTypeFilter by remember(target) { mutableStateOf("All") }
     var activeQualityFilter by remember(target) { mutableStateOf("All") }
-    var hideUnverifiedOrDead by remember(target) { mutableStateOf(true) }
+    var hideUnverifiedOrDead by remember(target) { mutableStateOf(false) }
     var preferHindiDualDefault by remember {
         mutableStateOf(prefs.getSettingBoolean("default_prefer_hindi_dual", false))
     }
@@ -304,7 +304,7 @@ fun ServerPickerSheet(
                                 !it.url.startsWith("stremio-lazy://", true) &&
                                 it.isReachable == null &&
                                 probedOrInFlight.add(it.url.trim())
-                        }.take(12)
+                        }.take(16)
                         if (toProbeNow.isNotEmpty()) {
                             launch(Dispatchers.IO) {
                                 withContext(Dispatchers.Main) { isBenchmarking = true }
@@ -356,11 +356,11 @@ fun ServerPickerSheet(
                 !it.url.startsWith("stremio-lazy://", true) &&
                 it.isReachable == null &&
                 probedOrInFlight.add(it.url.trim())
-        }.take(24)
+        }.take(32)
         if (remainingUnprobed.isNotEmpty()) {
             isBenchmarking = true
             try {
-                remainingUnprobed.chunked(12).forEach { chunk ->
+                remainingUnprobed.chunked(16).forEach { chunk ->
                     val probed = benchmarkServerSources(chunk)
                     probed.forEach { p -> probedByUrl[p.url.trim()] = p }
                 }
@@ -453,11 +453,11 @@ fun ServerPickerSheet(
             langOk && typeOk && qualityOk
         }.distinctBy { "${it.url.trim().lowercase()}::${it.audioLanguage}" }
         val healthFiltered = if (hideUnverifiedOrDead) {
-            val verifiedLive = matchingCriteria.filter { it.isReachable == true }
-            if (verifiedLive.isNotEmpty()) verifiedLive
+            val liveOnly = matchingCriteria.filter { it.isReachable == true }
+            if (liveOnly.isNotEmpty()) liveOnly
             else matchingCriteria.filter { it.isReachable != false }.ifEmpty { matchingCriteria }
         } else {
-            matchingCriteria
+            matchingCriteria.filter { it.isReachable != false }.ifEmpty { matchingCriteria }
         }
         val effectiveSortLang = when {
             selectedLanguage != "All" -> selectedLanguage
@@ -701,7 +701,7 @@ fun ServerPickerSheet(
                             )
                         }
                     }
-                    items(listOf("Fast Direct", "Nuvio", "Stremio"), key = { "type-$it" }) { typeFilter ->
+                    items(listOf("Euthopiar", "Fast Direct", "Nuvio", "Stremio"), key = { "type-$it" }) { typeFilter ->
                         val active = activeTypeFilter == typeFilter
                         PickerFilterChip(
                             label = typeFilter,
@@ -1205,9 +1205,16 @@ private fun ServerSourceCard(
     val srcType = remember(source.id, source.format, source.providerName) {
         websiteSourceType(source)
     }
-    val providerDisplayName = remember(source.providerName, source.id, source.label, source.url) {
-        if (isPlavioHdSource(source)) "PALVIO HD"
-        else source.providerName.ifBlank { source.label.ifBlank { "Direct Server" } }
+    val isEuthopiar = remember(source.url, source.providerName, source.id) {
+        isEuthopiarSource(source)
+    }
+    val providerDisplayName = remember(source.providerName, source.id, source.label, source.url, isEuthopiar) {
+        when {
+            isPlavioHdSource(source) -> "PALVIO HD"
+            isEuthopiar && !source.providerName.contains("Euthopiar", ignoreCase = true) ->
+                "Euthopiar (${source.providerName.ifBlank { "Core" }})"
+            else -> source.providerName.ifBlank { source.label.ifBlank { "Direct Server" } }
+        }
     }
     val isPartCached = remember(source.url, preloadedTick) {
         StreamingPlaybackCacheManager.hasPreloadedParts(source.url)
@@ -1276,8 +1283,9 @@ private fun ServerSourceCard(
         else -> Color(0xFF9CA3AF)
     }
 
-    val iconKind = remember(isShowcase, isDirectMp4, srcType, index) {
+    val iconKind = remember(isShowcase, isDirectMp4, srcType, isEuthopiar, index) {
         when {
+            isEuthopiar -> 0 // Luminous violet Euthopiar icon
             isShowcase && (index == 0 || isPlavioHdSource(source)) -> 0 // Violet Play triangle outline
             isDirectMp4 || source.providerName.contains("mirror", true) || source.providerName.contains("cloud", true) -> 1 // Sky-blue CloudDownload
             srcType == "Nuvio" -> 2 // Coral/Red Lightning Bolt
@@ -1404,6 +1412,25 @@ private fun ServerSourceCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (isEuthopiar) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xFF7C3AED).copy(alpha = 0.32f))
+                                .border(1.dp, Color(0xFF8B5CF6).copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 5.dp, vertical = 2.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Euthopiar",
+                                color = Color(0xFFC4B5FD),
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))

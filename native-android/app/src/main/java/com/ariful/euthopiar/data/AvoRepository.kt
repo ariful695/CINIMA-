@@ -4295,10 +4295,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                             val imdbD = async {
                                 item.imdbId?.takeIf { it.startsWith("tt", true) }
                                     ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
-                                    ?: withTimeoutOrNull(1_200L) { imdbJob.await() }
+                                    ?: withTimeoutOrNull(250L) { imdbJob.await() }
                             }
                             val kitsuD = async {
-                                if (isAnimeMedia) withTimeoutOrNull(850L) { kitsuJob?.await() } else null
+                                if (isAnimeMedia) withTimeoutOrNull(200L) { kitsuJob?.await() } else null
                             }
                             imdbD.await() to kitsuD.await()
                         }
@@ -4407,12 +4407,13 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // Wave 0B: Instant-Lane inbuilt QuickJS Nuvio scrapers across ALL repos (runs at t=0ms cleanly on isolated instantRunGate)
+            // Wave 0B: Instant-Lane inbuilt QuickJS Nuvio scrapers across ALL repos (fires at t=0ms without waiting for slow external IMDb lookups)
             if (allNuvioUrls.isNotEmpty()) {
                 launch {
                     try {
-                        val nuvioImdb = quickNuvioImdbDeferred.await()
-                        val nuvioKitsu = quickNuvioKitsuDeferred.await()
+                        val nuvioImdbImmediate = item.imdbId?.takeIf { it.startsWith("tt", true) }
+                            ?: sharedImdbCache[targetAltTitlesKey].orEmpty()
+                        val nuvioKitsuImmediate = if (isAnimeMedia) sharedKitsuCache[targetAltTitlesKey].orEmpty() else ""
                         val nuvioAlts = sharedAnimeAltTitlesCache[targetAltTitlesKey].orEmpty()
                         localNuvioEngine.resolveStreams(
                             manifestUrls = allNuvioUrls,
@@ -4426,10 +4427,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                             disabledIds = disabledIds,
                             claimedScriptKeys = claimedNuvioScripts,
                             year = year,
-                            imdbId = nuvioImdb,
+                            imdbId = nuvioImdbImmediate,
                             originalLanguage = item.originalLanguage,
                             altTitles = nuvioAlts,
-                            kitsuId = nuvioKitsu,
+                            kitsuId = nuvioKitsuImmediate,
                             onBatch = { batch ->
                                 if (batch.sources.isNotEmpty() || batch.subtitles.isNotEmpty()) {
                                     emitBatch(batch.sources, batch.subtitles, forceEmit = true)

@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -204,6 +205,16 @@ object WebViewCloudflareBypass {
         hostCooldownUntilMs.clear()
     }
 
+    fun releaseIfIdle() {
+        if (!solveMutex.isLocked && webViewRef != null) {
+            mainHandler.post {
+                if (!solveMutex.isLocked) {
+                    destroyWebViewOnMain()
+                }
+            }
+        }
+    }
+
     suspend fun fetchWithBypass(
         url: String,
         userAgent: String,
@@ -230,9 +241,11 @@ object WebViewCloudflareBypass {
             val loaded = withContext(Dispatchers.Main) {
                 runCatching {
                     val wv = getOrCreateWebViewOnMain(ctx)
-                    val cookieMgr = CookieManager.getInstance()
-                    cookieMgr.setAcceptCookie(true)
-                    runCatching { cookieMgr.setAcceptThirdPartyCookies(wv, true) }
+                    runCatching {
+                        val cookieMgr = CookieManager.getInstance()
+                        cookieMgr.setAcceptCookie(true)
+                        cookieMgr.setAcceptThirdPartyCookies(wv, true)
+                    }
 
                     wv.settings.userAgentString = effectiveUa
                     wv.webViewClient = object : WebViewClient() {
@@ -251,6 +264,22 @@ object WebViewCloudflareBypass {
                                     fatalError.set(true)
                                 }
                             }
+                        }
+
+                        override fun onRenderProcessGone(
+                            view: WebView?,
+                            detail: RenderProcessGoneDetail?
+                        ): Boolean {
+                            fatalError.set(true)
+                            hostCooldownUntilMs[host] = System.currentTimeMillis() + FAIL_COOLDOWN_MS
+                            if (view === webViewRef) {
+                                webViewRef = null
+                            }
+                            runCatching {
+                                view?.removeAllViews()
+                                view?.destroy()
+                            }
+                            return true
                         }
                     }
 
@@ -285,7 +314,7 @@ object WebViewCloudflareBypass {
                     delay(POLL_INTERVAL_MS)
                     val snapshot = withContext(Dispatchers.Main) {
                         val wv = webViewRef ?: return@withContext null
-                        val currentUrl = wv.url.orEmpty().ifBlank { url }
+                        val currentUrl = runCatching { wv.url.orEmpty() }.getOrDefault("").ifBlank { url }
                         val cookies = runCatching {
                             CookieManager.getInstance().getCookie(currentUrl)
                                 ?: CookieManager.getInstance().getCookie("https://$host/")
@@ -400,6 +429,16 @@ object WebViewCloudflareBypass {
             settings.mediaPlaybackRequiresUserGesture = true
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            webViewClient = object : WebViewClient() {
+                override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                    if (view === webViewRef) webViewRef = null
+                    runCatching {
+                        view?.removeAllViews()
+                        view?.destroy()
+                    }
+                    return true
+                }
+            }
             layout(0, 0, 1080, 1920)
         }
         webViewRef = wv

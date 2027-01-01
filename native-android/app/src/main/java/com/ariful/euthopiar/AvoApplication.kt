@@ -188,6 +188,7 @@ class AvoApplication : Application(), ImageLoaderFactory {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             runCatching { Coil.imageLoader(applicationContext).memoryCache?.trimMemory(level) }
             runCatching { AvoRepository.nuvioEngine().trimWarmVmsAsync() }
+            runCatching { com.ariful.euthopiar.engine.WebViewCloudflareBypass.releaseIfIdle() }
         }
         @Suppress("DEPRECATION")
         if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
@@ -199,5 +200,6 @@ class AvoApplication : Application(), ImageLoaderFactory {
         super.onLowMemory()
         runCatching { Coil.imageLoader(applicationContext).memoryCache?.clear() }
         runCatching { AvoRepository.nuvioEngine().trimWarmVmsAsync() }
+        runCatching { com.ariful.euthopiar.engine.WebViewCloudflareBypass.releaseIfIdle() }
     }
 }

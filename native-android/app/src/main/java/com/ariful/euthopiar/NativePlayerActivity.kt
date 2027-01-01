@@ -607,6 +607,12 @@ class NativePlayerActivity : AppCompatActivity() {
             val bufferedGrew = currentBuffered > lastBufferedSnapshotMs + 500L
             val isNetworkActive = hasPlayedCurrentServer && StreamingPlaybackCacheManager.isActivelyReceivingBytes(3_000L)
             val hasBackup = currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)
+            // Strict 3-second auto-skip before first frame when another mirror is ready
+            if (!isLive && !hasPlayedCurrentServer && hasBackup) {
+                com.ariful.euthopiar.engine.StreamAcceleratorEngine.recordPlaybackOutcome(activeUrl, success = false)
+                advanceToNextFallbackOrError("Slow mirror · switched automatically")
+                return@Runnable
+            }
             val maxExtensions = when {
                 hasPlayedCurrentServer && hasBackup -> 2
                 hasPlayedCurrentServer -> 4
@@ -615,7 +621,7 @@ class NativePlayerActivity : AppCompatActivity() {
             if ((bufferedGrew || isNetworkActive) && bufferingExtensionCount < maxExtensions) {
                 lastBufferedSnapshotMs = currentBuffered
                 bufferingExtensionCount++
-                uiHandler.postDelayed(bufferingTimeout, if (hasPlayedCurrentServer) 5_500L else 3_800L)
+                uiHandler.postDelayed(bufferingTimeout, if (hasPlayedCurrentServer) 5_500L else 3_000L)
                 return@Runnable
             }
             val preserved = capturePreservedPositionMs()
@@ -6043,7 +6049,13 @@ class NativePlayerActivity : AppCompatActivity() {
             customHeaders.putAll(primaryHeaders)
         }
         refreshUiMirrorInfo()
-        val targetUrl = if (currentFallbackIdx >= 0) fallbackUrls[currentFallbackIdx] else streamUrl
+        val rawTargetUrl = if (currentFallbackIdx >= 0) fallbackUrls[currentFallbackIdx] else streamUrl
+        val targetUrl = if (rawTargetUrl.startsWith("http", true)) {
+            com.ariful.euthopiar.engine.StreamAcceleratorEngine.getCachedRedirectUrl(rawTargetUrl) ?: rawTargetUrl
+        } else {
+            rawTargetUrl
+        }
+        triedUrls.remove(rawTargetUrl)
         triedUrls.remove(targetUrl)
         uiErrorMsg = null
         uiIsBuffering = true
@@ -6296,17 +6308,20 @@ class NativePlayerActivity : AppCompatActivity() {
                         val isProxyOrRemux = activeNow.contains("/api/stream-proxy", true) || activeNow.contains("remux=1", true) || isLocalProxy
                         val isCloudTranscode = uiTranscodeQuality != null || activeNow.contains("quality=", true)
                         val isSeekingOrResuming = !isLive && (pendingInitialResumeMs >= 4_000L || activeSeekPendingMs >= 4_000L)
+                        val hasAnyBackupMirror = currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)
+                        val isInitialStartupWithBackup = !isLive && !hasPlayedCurrentServer && hasAnyBackupMirror && !isSeekingOrResuming && !isCloudTranscode
                         val stallTimeoutMs = when {
+                            isInitialStartupWithBackup -> 3_000L
                             isLive && isProxyOrRemux -> 12_000L
                             isLive -> 8_000L
                             isLocalProxy -> 26_000L
                             isCloudTranscode -> 22_000L
                             !isLive && hasPlayedCurrentServer -> 18_000L
-                            hasBackup && isProxyOrRemux -> 14_000L
-                            hasBackup && isSeekingOrResuming -> 12_000L
-                            hasBackup -> 9_500L
+                            hasBackup && isProxyOrRemux -> 10_000L
+                            hasBackup && isSeekingOrResuming -> 10_000L
+                            hasBackup -> 6_500L
                             isSeekingOrResuming -> 15_000L
-                            else -> 14_000L
+                            else -> 12_000L
                         }
                         uiHandler.postDelayed(bufferingTimeout, stallTimeoutMs)
                         uiIsBuffering = true
@@ -7547,7 +7562,12 @@ class NativePlayerActivity : AppCompatActivity() {
                 headers.keySet().forEach { key -> headers.getString(key)?.let { customHeaders[key] = it } }
             }
             refreshUiMirrorInfo()
-            val nextUrl = fallbackUrls[targetIdx]
+            val rawNextUrl = fallbackUrls[targetIdx]
+            val nextUrl = if (rawNextUrl.startsWith("http", true)) {
+                com.ariful.euthopiar.engine.StreamAcceleratorEngine.getCachedRedirectUrl(rawNextUrl) ?: rawNextUrl
+            } else {
+                rawNextUrl
+            }
             val nextLabel = fallbackProviderNames.getOrNull(targetIdx).orEmpty()
                 .ifBlank { "Server ${targetIdx + 2}/${fallbackUrls.size + 1}" }
             uiErrorMsg = null

@@ -178,7 +178,7 @@ object StreamAcceleratorEngine {
         val snap = getHostHealthSnapshot(rawUrl) ?: return false
         if (snap.cooldownUntilMs > nowMs) return true
         val total = snap.successes + snap.failures
-        return total >= 4 && snap.successes == 0
+        return total >= 8 && snap.successes == 0
     }
 
     data class HostHealthRow(
@@ -196,7 +196,7 @@ object StreamAcceleratorEngine {
         return hostHealth.entries.map { (host, snap) ->
             val remSec = ((snap.cooldownUntilMs - nowMs).coerceAtLeast(0L) + 999L) / 1000L
             val total = snap.successes + snap.failures
-            val blocked = snap.cooldownUntilMs > nowMs || (total >= 4 && snap.successes == 0)
+            val blocked = snap.cooldownUntilMs > nowMs || (total >= 8 && snap.successes == 0)
             HostHealthRow(
                 host = host,
                 ewmaLatencyMs = snap.ewmaLatencyMs,
@@ -362,12 +362,14 @@ object StreamAcceleratorEngine {
                 lastUpdatedMs = now
             )
         } else {
-            val streak = (prev.consecutiveFailures + 1).coerceAtMost(8)
+            val streak = (prev.consecutiveFailures + 1).coerceAtMost(10)
+            // Demotion-first: rely on EWMA/failure-rate ranking penalties so working mirrors stay selectable
+            // and only apply brief cool-downs after repeated consecutive failures.
             val cooldownMs = when {
-                rateLimited -> 45_000L
-                streak >= 4 -> 180_000L
-                streak == 3 -> 60_000L
-                streak == 2 -> 20_000L
+                rateLimited -> 20_000L
+                streak >= 6 -> 45_000L
+                streak >= 4 -> 20_000L
+                streak == 3 -> 10_000L
                 else -> 0L
             }
             prev.copy(

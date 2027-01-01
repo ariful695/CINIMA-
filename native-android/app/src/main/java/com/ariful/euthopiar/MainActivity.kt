@@ -948,6 +948,16 @@ private fun AvoPlayNativeApp(
             }
             .distinctBy { it.url }
             .take(36)
+        fallbackSources.take(2).forEach { backup ->
+            val backupUrl = backup.url.trim()
+            if (backupUrl.startsWith("http", true) && !backupUrl.startsWith("stremio-lazy://", true)) {
+                StreamAcceleratorEngine.prewarmLinkAsync(
+                    rawUrl = backupUrl,
+                    headers = backup.headers,
+                    isHeavyHint = StreamAcceleratorEngine.isHeavyLink(backup)
+                )
+            }
+        }
         val fallbacks = ArrayList(fallbackSources.map { it.url })
         val fallbackHeaderBundles = ArrayList(fallbackSources.map { source ->
             Bundle().apply { source.headers.forEach { (key, value) -> putString(key, value) } }
