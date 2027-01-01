@@ -3691,7 +3691,7 @@ class NativePlayerActivity : AppCompatActivity() {
                             ) {
                                 val tooltipW = 122.dp
                                 val maxTravel = (maxWidth - tooltipW).coerceAtLeast(0.dp)
-                                AnimatedVisibility(
+                                androidx.compose.animation.AnimatedVisibility(
                                     visible = effectiveScrubbing && canSeek,
                                     enter = fadeIn(tween(110)) + scaleIn(initialScale = 0.86f, animationSpec = tween(140)),
                                     exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.90f, animationSpec = tween(130)),
