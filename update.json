@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.443",
-  "latestVersionCode": 443,
+  "latestVersion": "1.2.444",
+  "latestVersionCode": 444,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.443-443/AVOPLAY.apk",
-  "sha256": "9f603c1aac00b821fc0ea84bccf83387edc277cfefcd36d3b995638566f90f49",
-  "fileSizeBytes": 49905848,
-  "releaseNotes": "• refactor: remove deprecated Stravo providers and enhance player stream detection\n• feat(engine): add author field to JS engine manifest payload\n• feat(playback): optimize stream startup speed and failover performance",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.444-444/AVOPLAY.apk",
+  "sha256": "584f44416eb1fbe8f3e7092121e242d9b56a81fc91f77562081f55ceb4eb187f",
+  "fileSizeBytes": 49906632,
+  "releaseNotes": "• fix(engine): optimize memory usage and stream failover limits\n• refactor: remove deprecated Stravo providers and enhance player stream detection\n• feat(engine): add author field to JS engine manifest payload",
   "forceUpdate": false,
-  "updatedAt": "2027-01-01T09:37:17.847Z"
+  "updatedAt": "2027-01-01T14:08:14.871Z"
 }
