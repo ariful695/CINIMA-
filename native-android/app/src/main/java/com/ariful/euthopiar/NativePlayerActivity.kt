@@ -359,6 +359,8 @@ class NativePlayerActivity : AppCompatActivity() {
     private var waitingForDiscoveryFallback: Boolean = false
     private var live403RescueAttempted: Boolean = false
     private var hasPlayedCurrentServer: Boolean = false
+    private var userManuallyPaused: Boolean = false
+    private var bufferingStartedAtMs: Long = 0L
     private var inPlaceReconnectCount: Int = 0
     private var bufferingExtensionCount: Int = 0
     private var lastBufferedSnapshotMs: Long = -1L
@@ -718,6 +720,9 @@ class NativePlayerActivity : AppCompatActivity() {
                     uiDurationMs = maxOf(exoDur, knownStreamDurationMs)
                     uiBufferedPosMs = (remuxBaseOffsetMs + active.bufferedPosition.coerceAtLeast(0L)).coerceAtLeast(0L)
                     uiIsPlaying = active.isPlaying
+                    if (uiErrorMsg == null && !uiProviderDiscovery) {
+                        uiIsBuffering = active.playbackState == Player.STATE_BUFFERING
+                    }
                     uiThroughputKbps = StreamingPlaybackCacheManager.currentThroughputKbps
                     val isEpisode = !isLive && seasonNumber > 0 && episodeNumber > 0
                     val nowElapsed = android.os.SystemClock.elapsedRealtime()
@@ -2306,7 +2311,7 @@ class NativePlayerActivity : AppCompatActivity() {
                                     .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
                                     .clickable {
                                         val exo = player ?: return@clickable
-                                        if (exo.isPlaying) exo.pause() else exo.play()
+                                        handlePlayPauseToggle(exo)
                                     }
                             ) {
                                 Icon(
@@ -3595,18 +3600,7 @@ class NativePlayerActivity : AppCompatActivity() {
                                     )
                                     .clickable {
                                         val exo = player ?: return@clickable
-                                        if (uiIsEnded) {
-                                            startPosMs = 0L
-                                            lastKnownPlaybackPosMs = 0L
-                                            activeSeekPendingMs = -1L
-                                            exo.seekTo(0L)
-                                            exo.playWhenReady = true
-                                            uiIsEnded = false
-                                        } else if (exo.isPlaying) {
-                                            exo.pause()
-                                        } else {
-                                            exo.play()
-                                        }
+                                        handlePlayPauseToggle(exo)
                                     }
                             ) {
                                 Icon(
@@ -6233,6 +6227,14 @@ class NativePlayerActivity : AppCompatActivity() {
             .setMediaSourceFactory(defaultFactory)
             .setLoadControl(loadControl)
             .setBandwidthMeter(bandwidthMeter)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setAudioAttributes(
+                androidx.media3.common.AudioAttributes.Builder()
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .setUsage(C.USAGE_MEDIA)
+                    .build(),
+                false
+            )
             .setSeekParameters(SeekParameters.CLOSEST_SYNC)
             .setSeekBackIncrementMs(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60) * 1_000L)
             .setSeekForwardIncrementMs(prefs.getSettingInt("seek_seconds", 10).coerceIn(5, 60) * 1_000L)
@@ -6253,9 +6255,30 @@ class NativePlayerActivity : AppCompatActivity() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 uiIsPlaying = isPlaying
+                if (isPlaying) {
+                    hasPlayedCurrentServer = true
+                    uiIsBuffering = false
+                    uiHandler.removeCallbacks(bufferingTimeout)
+                }
                 StreamingPlaybackCacheManager.setActivePlaybackStreaming(
                     isPlaying || exo.playbackState == Player.STATE_BUFFERING
                 )
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady && !userManuallyPaused && !isFinishing && !isDestroyed &&
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
+                ) {
+                    exo.playWhenReady = true
+                }
+            }
+
+            override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+                if (playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+                    !userManuallyPaused && !isFinishing && !isDestroyed
+                ) {
+                    exo.playWhenReady = true
+                }
             }
 
             override fun onPositionDiscontinuity(
@@ -6281,6 +6304,7 @@ class NativePlayerActivity : AppCompatActivity() {
                     Player.STATE_BUFFERING -> {
                         StreamingPlaybackCacheManager.setActivePlaybackStreaming(true)
                         uiIsEnded = false
+                        bufferingStartedAtMs = System.currentTimeMillis()
                         uiHandler.removeCallbacks(bufferingTimeout)
                         lastBufferedSnapshotMs = exo.bufferedPosition.coerceAtLeast(0L)
                         bufferingExtensionCount = 0
@@ -6372,10 +6396,15 @@ class NativePlayerActivity : AppCompatActivity() {
                         hasPlayedCurrentServer = true
                         inPlaceReconnectCount = 0
                         bufferingExtensionCount = 0
+                        bufferingStartedAtMs = 0L
                         uiHandler.removeCallbacks(bufferingTimeout)
                         recordServerResult(currentActiveUrl(), true, System.currentTimeMillis() - activeServerStartedAt)
                         uiIsBuffering = false
                         uiErrorMsg = null
+                        if (!userManuallyPaused && (!exo.playWhenReady || !exo.isPlaying)) {
+                            exo.playWhenReady = true
+                            exo.play()
+                        }
                         applySubtitleStyle()
                         captureWorkingProviderAndMoment(
                             posOverrideMs = if (pendingSeek >= 0L) pendingSeek else actualPos,
@@ -6423,13 +6452,18 @@ class NativePlayerActivity : AppCompatActivity() {
             }
 
             override fun onRenderedFirstFrame() {
-                hasPlayedCurrentServer = true
                 inPlaceReconnectCount = 0
                 bufferingExtensionCount = 0
-                uiHandler.removeCallbacks(bufferingTimeout)
-                uiIsBuffering = false
                 uiErrorMsg = null
-                recordServerResult(currentActiveUrl(), true, (System.currentTimeMillis() - activeServerStartedAt).coerceAtLeast(1L))
+                // Only clear buffering spinner & stall watchdog once ExoPlayer is actually STATE_READY/playing;
+                // if frame 1 rendered while still STATE_BUFFERING, keep the watchdog alive so playback never silently freezes.
+                if (exo.playbackState == Player.STATE_READY || exo.isPlaying) {
+                    hasPlayedCurrentServer = true
+                    bufferingStartedAtMs = 0L
+                    uiHandler.removeCallbacks(bufferingTimeout)
+                    uiIsBuffering = false
+                    recordServerResult(currentActiveUrl(), true, (System.currentTimeMillis() - activeServerStartedAt).coerceAtLeast(1L))
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -7440,18 +7474,6 @@ class NativePlayerActivity : AppCompatActivity() {
             // Progressive VOD files (.mkv/.mp4/pixeldrain) use lock-free Resume Moment slice cache while live/remux go direct,
             // and offline file:// / content:// downloads MUST use DefaultDataSource (never OkHttpDataSource).
             val useDirectNetworkOnly = isLive || isRemuxProxy
-            if (!isLive && !isLocalOfflineFile && !useDirectNetworkOnly && effectiveUrl.startsWith("http", true) &&
-                !StreamingPlaybackCacheManager.hasPreloadedParts(effectiveUrl)
-            ) {
-                com.ariful.euthopiar.engine.StreamAcceleratorEngine.prewarmSelectedClickAsync(
-                    context = applicationContext,
-                    rawUrl = effectiveUrl,
-                    headers = safeHeaders,
-                    isHeavyHint = effectiveUrl.contains(".mkv", true) || uiPreferredQualityPref.contains("4k", true) || uiPreferredQualityPref.contains("2160", true),
-                    resumeMs = safeStartPos,
-                    durationMs = knownStreamDurationMs.coerceAtLeast(0L)
-                )
-            }
             val dsFactory: DataSource.Factory? = when {
                 isLocalOfflineFile -> localFileDataSourceFactory ?: DefaultDataSource.Factory(this)
                 useDirectNetworkOnly -> disguisedHlsFactory
@@ -7487,7 +7509,7 @@ class NativePlayerActivity : AppCompatActivity() {
             val mediaSource = if (dsFactory != null && isExplicitHls && drm == null) {
                 runCatching {
                     HlsMediaSource.Factory(dsFactory)
-                        .setAllowChunklessPreparation(true)
+                        .setAllowChunklessPreparation(false)
                         .createMediaSource(mediaItem)
                 }.getOrElse {
                     sourceFactory?.createMediaSource(mediaItem)
@@ -7495,6 +7517,8 @@ class NativePlayerActivity : AppCompatActivity() {
             } else {
                 sourceFactory?.createMediaSource(mediaItem)
             }
+            userManuallyPaused = false
+            bufferingStartedAtMs = System.currentTimeMillis()
             exo.setSeekParameters(SeekParameters.CLOSEST_SYNC)
             if (mediaSource != null) {
                 if (safeStartPos > 0L) {
@@ -7509,8 +7533,9 @@ class NativePlayerActivity : AppCompatActivity() {
                     exo.setMediaItem(mediaItem)
                 }
             }
-            exo.prepare()
             exo.playWhenReady = true
+            exo.prepare()
+            exo.play()
         } catch (t: Throwable) {
             if (isOfflinePlayback || isLocalOfflineUrl(effectiveUrl)) {
                 showPlaybackError(t.message ?: "Unable to open this offline file.")
@@ -7980,9 +8005,66 @@ class NativePlayerActivity : AppCompatActivity() {
         uiPipMode = isInPictureInPictureMode
     }
 
+    private fun handlePlayPauseToggle(exo: ExoPlayer) {
+        if (uiIsEnded) {
+            userManuallyPaused = false
+            startPosMs = 0L
+            lastKnownPlaybackPosMs = 0L
+            activeSeekPendingMs = -1L
+            exo.seekTo(0L)
+            if (exo.playbackState == Player.STATE_IDLE) {
+                exo.prepare()
+            }
+            exo.playWhenReady = true
+            exo.play()
+            uiIsEnded = false
+            return
+        }
+        if (exo.isPlaying) {
+            userManuallyPaused = true
+            exo.pause()
+            return
+        }
+        userManuallyPaused = false
+        when (exo.playbackState) {
+            Player.STATE_IDLE -> {
+                val active = currentActiveUrl()
+                if (active.isNotBlank()) {
+                    startPlaybackUrl(active)
+                } else {
+                    exo.playWhenReady = true
+                    exo.prepare()
+                    exo.play()
+                }
+            }
+            Player.STATE_BUFFERING -> {
+                val stalledLong = bufferingStartedAtMs > 0L && (System.currentTimeMillis() - bufferingStartedAtMs) >= 1_500L
+                if (stalledLong) {
+                    val active = currentActiveUrl()
+                    if (active.isNotBlank()) {
+                        startPlaybackUrl(active)
+                        return
+                    }
+                }
+                exo.playWhenReady = true
+                exo.play()
+            }
+            else -> {
+                exo.playWhenReady = true
+                exo.play()
+                if (exo.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                    exo.seekTo(exo.currentPosition.coerceAtLeast(0L))
+                    exo.play()
+                }
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
-        player?.playWhenReady = true
+        if (!userManuallyPaused) {
+            player?.playWhenReady = true
+        }
         uiHandler.removeCallbacks(progressTicker)
         uiHandler.postDelayed(progressTicker, 15_000L)
     }

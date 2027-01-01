@@ -34,22 +34,22 @@ object PlayerPlaybackNetworking {
     private val is32BitDevice: Boolean = android.os.Build.SUPPORTED_64_BIT_ABIS.isEmpty()
 
     val sharedConnectionPool = ConnectionPool(
-        if (is32BitDevice) 24 else 40,
-        if (is32BitDevice) 5 else 7,
+        if (is32BitDevice) 32 else 64,
+        if (is32BitDevice) 8 else 10,
         TimeUnit.MINUTES
     )
 
     val sharedPlaybackDispatcher: okhttp3.Dispatcher by lazy {
         okhttp3.Dispatcher().apply {
-            maxRequests = if (is32BitDevice) 64 else 96
-            maxRequestsPerHost = if (is32BitDevice) 16 else 24
+            maxRequests = if (is32BitDevice) 96 else 128
+            maxRequestsPerHost = if (is32BitDevice) 24 else 32
         }
     }
 
     val probeDispatcher: okhttp3.Dispatcher by lazy {
         okhttp3.Dispatcher().apply {
-            maxRequests = if (is32BitDevice) 40 else 64
-            maxRequestsPerHost = if (is32BitDevice) 12 else 16
+            maxRequests = if (is32BitDevice) 64 else 96
+            maxRequestsPerHost = if (is32BitDevice) 16 else 24
         }
     }
 
@@ -57,7 +57,7 @@ object PlayerPlaybackNetworking {
     private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>()
     private val dnsNegativeCache = ConcurrentHashMap<String, Long>()
     private val dnsRefreshing = ConcurrentHashMap.newKeySet<String>()
-    private const val DNS_CACHE_TTL_MS = 30 * 60 * 1000L
+    private const val DNS_CACHE_TTL_MS = 60 * 60 * 1000L
     private const val DNS_STALE_MAX_MS = 6 * 60 * 60 * 1000L
     private const val DNS_NEGATIVE_TTL_MS = 15 * 1000L
 
@@ -65,6 +65,9 @@ object PlayerPlaybackNetworking {
         "api.themoviedb.org",
         "image.tmdb.org",
         "raw.githubusercontent.com",
+        "cdn.jsdelivr.net",
+        "github.com",
+        "api.github.com",
         "v3-cinemeta.strem.io",
         "anime-kitsu.strem.fun",
         "api.jikan.moe",
@@ -93,15 +96,15 @@ object PlayerPlaybackNetworking {
 
     private val dohBootstrapClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(1_600, TimeUnit.MILLISECONDS)
-            .readTimeout(1_800, TimeUnit.MILLISECONDS)
-            .callTimeout(2_200, TimeUnit.MILLISECONDS)
+            .connectTimeout(1_200, TimeUnit.MILLISECONDS)
+            .readTimeout(1_400, TimeUnit.MILLISECONDS)
+            .callTimeout(1_800, TimeUnit.MILLISECONDS)
             .build()
     }
 
     private val dnsWorkerPool = java.util.concurrent.ThreadPoolExecutor(
-        4,
-        10,
+        6,
+        14,
         30L,
         TimeUnit.SECONDS,
         java.util.concurrent.LinkedBlockingQueue()
@@ -201,7 +204,7 @@ object PlayerPlaybackNetworking {
                 // Probe System DNS first without wasting a second thread sleeping in DoH; fall back immediately on error/empty/timeout
                 val sysFuture = dnsWorkerPool.submit<List<InetAddress>> { Dns.SYSTEM.lookup(hostname) }
                 val sys = try {
-                    sysFuture.get(500L, TimeUnit.MILLISECONDS)
+                    sysFuture.get(350L, TimeUnit.MILLISECONDS)
                 } catch (_: Throwable) {
                     sysFuture.cancel(true)
                     emptyList()

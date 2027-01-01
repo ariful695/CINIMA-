@@ -48,13 +48,21 @@ object StreamingPlaybackCacheManager {
     private const val PREWARM_DEDUP_MS = 60_000L
     private const val MOMENT_PREFETCH_COOLDOWN_MS = 90_000L
     private const val MAX_MOMENT_FOLDERS = 24
-    private const val PROGRESSIVE_FAST_HEAD_BYTES = 256 * 1024 // 256KB instant container header warm (~80ms)
+    private const val PROGRESSIVE_FAST_HEAD_BYTES = 384 * 1024 // 384KB instant container header warm
     private const val PROGRESSIVE_HEAD_TAIL_BYTES = 1024 * 1024
-    private const val PROGRESSIVE_PART_CHUNK_BYTES = 1536 * 1024 // 1.5MB parallel ahead part
+    private const val PROGRESSIVE_PART_CHUNK_BYTES = 2048 * 1024 // 2MB parallel ahead part
     private const val PROGRESSIVE_MOMENT_SLICE_BYTES = 2560 * 1024
-    private const val CONTINUATION_PREFETCH_BYTES = 3072 * 1024 // 3MB rolling ahead buffer
-    private const val FAST_RAM_CACHE_MAX_BYTES = 32 * 1024 * 1024 // 32MB zero-disk-I/O RAM buffer
-    private const val DEFAULT_INITIAL_BITRATE_ESTIMATE = 4_500_000L
+    private const val CONTINUATION_PREFETCH_BYTES = 4096 * 1024 // 4MB rolling ahead buffer
+    private val FAST_RAM_CACHE_MAX_BYTES: Int = run {
+        val is32Bit = Build.SUPPORTED_64_BIT_ABIS.isEmpty()
+        val maxHeapMb = (Runtime.getRuntime().maxMemory() / (1024L * 1024L)).toInt().coerceAtLeast(128)
+        when {
+            is32Bit || maxHeapMb <= 192 -> 16 * 1024 * 1024 // 16MB safe cap on 32-bit/low-RAM
+            maxHeapMb <= 320 -> 28 * 1024 * 1024 // 28MB mid-range cap
+            else -> 48 * 1024 * 1024 // 48MB zero-disk-I/O RAM buffer on modern phones
+        }
+    }
+    private const val DEFAULT_INITIAL_BITRATE_ESTIMATE = 6_000_000L
 
     @Volatile
     private var configuredMaxCacheSizeBytes: Long = DEFAULT_CACHE_SIZE_BYTES
@@ -68,7 +76,7 @@ object StreamingPlaybackCacheManager {
     @Volatile
     private var sharedBandwidthMeter: DefaultBandwidthMeter? = null
 
-    private val prebufferWarmExecutor = Executors.newFixedThreadPool(8) { r ->
+    private val prebufferWarmExecutor = Executors.newFixedThreadPool(12) { r ->
         Thread(r, "StreamWarm").apply { isDaemon = true }
     }
     private val maintenanceExecutor = Executors.newSingleThreadExecutor { r ->
@@ -416,7 +424,7 @@ object StreamingPlaybackCacheManager {
             rangeStart: Long,
             totalLength: Long
         ) {
-            if (rangeStart <= 0L || rangeStart >= totalLength || continuationScheduledStart == rangeStart) return
+            if (isActivePlaybackStreaming || rangeStart <= 0L || rangeStart >= totalLength || continuationScheduledStart == rangeStart) return
             continuationScheduledStart = rangeStart
             val rangeEnd = minOf(totalLength - 1L, rangeStart + CONTINUATION_PREFETCH_BYTES.toLong() - 1L)
             if (rangeEnd < rangeStart) return
@@ -665,13 +673,20 @@ object StreamingPlaybackCacheManager {
             if (!upstreamOpened) {
                 if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
                 val spec = currentSpec ?: return C.RESULT_END_OF_INPUT
+                val upstreamRequestLen = if (spec.length == C.LENGTH_UNSET.toLong()) {
+                    C.LENGTH_UNSET.toLong()
+                } else {
+                    (spec.length - (currentPosition - spec.position)).coerceAtLeast(0L)
+                }
                 val nextSpec = spec.buildUpon()
                     .setPosition(currentPosition)
-                    .setLength(if (bytesRemaining > 0L) bytesRemaining else C.LENGTH_UNSET.toLong())
+                    .setLength(upstreamRequestLen)
                     .build()
                 upstreamOpened = true
                 val upstreamLen = upstream.open(nextSpec)
-                if (bytesRemaining < 0L && upstreamLen > 0L) {
+                if (upstreamRequestLen == C.LENGTH_UNSET.toLong()) {
+                    bytesRemaining = if (upstreamLen > 0L) upstreamLen else C.LENGTH_UNSET.toLong()
+                } else if (bytesRemaining < 0L && upstreamLen > 0L) {
                     bytesRemaining = upstreamLen
                 }
             }
@@ -741,11 +756,11 @@ object StreamingPlaybackCacheManager {
         // Safe RAM budget (never exceeds 14% of JVM max heap to prevent OOM alongside Coil/QuickJS/Compose)
         // + fast startup that still buffers enough frames to avoid stalling 1s after first frame.
         val maxHeapMb = (Runtime.getRuntime().maxMemory() / (1024L * 1024L)).toInt().coerceAtLeast(128)
-        val heapSafeCapMb = (maxHeapMb * 0.14).toInt().coerceIn(16, 56)
+        val heapSafeCapMb = (maxHeapMb * 0.14).toInt().coerceIn(16, 64)
         val desiredRamMb = if (isLowRam) {
             bufferMbPref.coerceIn(16, 28)
         } else {
-            bufferMbPref.coerceIn(28, 56)
+            bufferMbPref.coerceIn(32, 64)
         }
         val targetRamMb = minOf(desiredRamMb, heapSafeCapMb)
         val targetBufferBytes = targetRamMb * 1024 * 1024
@@ -759,9 +774,9 @@ object StreamingPlaybackCacheManager {
             isLowRam -> 45_000
             else -> (bufferMbPref * 1_000).coerceIn(50_000, 90_000)
         }
-        val rawStartupMs = if (startupPrebufferSeconds <= 1) 550 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
-        val playStartMs = (if (isLive) 350 else rawStartupMs).coerceAtMost(minBufferMs - 500)
-        val rebufferMs = (if (isLive) 900 else maxOf(playStartMs + 600, 1_400)).coerceAtMost(minBufferMs)
+        val rawStartupMs = if (startupPrebufferSeconds <= 1) 400 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
+        val playStartMs = (if (isLive) 300 else rawStartupMs).coerceAtMost(minBufferMs - 500)
+        val rebufferMs = (if (isLive) 700 else maxOf(playStartMs + 400, 900)).coerceAtMost(minBufferMs)
 
         return DefaultLoadControl.Builder()
             .setTargetBufferBytes(targetBufferBytes)
@@ -1017,7 +1032,7 @@ object StreamingPlaybackCacheManager {
                     if (part2Len > 0) partJobs.add(RangePartJob("part2_ahead.bin", part2Start, part2Len))
                 }
                 val part3Start = part2Start + PROGRESSIVE_PART_CHUNK_BYTES.toLong()
-                if ((isHeavyHint || allowDuringPlayback) && totalLength > part3Start + 524_288L) {
+                if ((isHeavyHint || (allowDuringPlayback && !isActivePlaybackStreaming)) && totalLength > part3Start + 524_288L) {
                     val part3Len = minOf(PROGRESSIVE_PART_CHUNK_BYTES.toLong(), totalLength - part3Start).toInt()
                     if (part3Len > 0) partJobs.add(RangePartJob("part3_ahead.bin", part3Start, part3Len))
                 }
@@ -1035,11 +1050,11 @@ object StreamingPlaybackCacheManager {
                     partJobs.add(RangePartJob("moment.bin", estStart, PROGRESSIVE_MOMENT_SLICE_BYTES))
                 }
 
-                if (partJobs.isNotEmpty() && (allowDuringPlayback || !shouldDeferBackgroundWarmup())) {
+                if (partJobs.isNotEmpty() && !isActivePlaybackStreaming && (allowDuringPlayback || !shouldDeferBackgroundWarmup())) {
                     partJobs.forEach { job ->
                         prebufferWarmExecutor.execute {
                             try {
-                                if (!allowDuringPlayback && shouldDeferBackgroundWarmup()) return@execute
+                                if (isActivePlaybackStreaming || (!allowDuringPlayback && shouldDeferBackgroundWarmup())) return@execute
                                 downloadHttpRange(cleanUrl, safeHeaders, job.start, job.len)?.let { (_, partBytes) ->
                                     if (partBytes.isNotEmpty()) {
                                         putFastRamSlice(urlKey, totalLength, job.start, partBytes)

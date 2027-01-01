@@ -355,10 +355,10 @@ class AvoRepository(private val prefs: AppPreferences) {
         private val sharedHostTimeoutStreak = ConcurrentHashMap<String, Int>()
         private val sharedLogoCache = ConcurrentHashMap<String, List<String>>()
         private val sharedStremioBodyCache = ConcurrentHashMap<String, Pair<Long, String>>()
-        private const val STREMIO_CACHE_TTL_MS = 12 * 60 * 1000L
+        private const val STREMIO_CACHE_TTL_MS = 20 * 60 * 1000L
         private val sharedResolvedStreamsCache = ConcurrentHashMap<String, Pair<Long, StreamResolutionResult>>()
-        private const val RESOLVED_STREAMS_FRESH_TTL_MS = 10 * 60 * 1000L
-        private const val RESOLVED_STREAMS_STALE_TTL_MS = 45 * 60 * 1000L
+        private const val RESOLVED_STREAMS_FRESH_TTL_MS = 20 * 60 * 1000L
+        private const val RESOLVED_STREAMS_STALE_TTL_MS = 90 * 60 * 1000L
         private val cncVerseRequestMutex = Mutex()
         @Volatile
         private var cncVerseCooldownUntilMs: Long = 0L
@@ -4107,8 +4107,18 @@ class AvoRepository(private val prefs: AppPreferences) {
                     when {
                         repo.id.contains("euthopiar-community", true) || repo.manifestUrl.contains("TheARCreactorGUY/Plugins", true) -> 0
                         repo.id.contains("anime-d3adlyrocket", true) -> 1
+                        repo.id.contains("niakvio", true) -> 1
+                        repo.id.contains("onstreak", true) -> 1
+                        repo.id.contains("flicx", true) -> 1
+                        repo.id.contains("vanomarb", true) -> 1
+                        repo.id.contains("phisher-mirror", true) -> 1
+                        repo.id.contains("asura", true) -> 2
+                        repo.id.contains("streamline", true) -> 2
                         repo.id.contains("tapframe", true) -> 2
                         repo.id.contains("yoruix", true) -> 3
+                        repo.id.contains("dhakaflix", true) -> 3
+                        repo.id.contains("nuvio-tv", true) -> 3
+                        repo.id.contains("mo7ammed64", true) -> 3
                         repo.tags.any { it.equals("Anime", true) } -> 4
                         repo.id.contains("d3adlyrocket-1", true) -> 5
                         repo.id.contains("cb-providers", true) -> 6
@@ -4119,18 +4129,30 @@ class AvoRepository(private val prefs: AppPreferences) {
                     when {
                         repo.id.contains("euthopiar-community", true) || repo.manifestUrl.contains("TheARCreactorGUY/Plugins", true) -> 0
                         repo.id.contains("cb-providers", true) || repo.manifestUrl.contains("cb-providers", true) -> 1
+                        repo.id.contains("direct-streams", true) -> 1
+                        repo.id.contains("doom-plug", true) -> 1
+                        repo.id.contains("flixindia-mkv", true) -> 1
+                        repo.id.contains("asura", true) -> 2
                         repo.id.contains("d3adlyrocket-1", true) || repo.manifestUrl.contains("hindi-nuvio", true) -> 2
+                        repo.id.contains("tv-d3adlyrocket", true) -> 2
+                        repo.id.contains("phisher-mirror", true) -> 2
+                        repo.id.contains("flicx", true) -> 2
                         repo.id.contains("michat88", true) || repo.manifestUrl.contains("michat88", true) -> 3
+                        repo.id.contains("streamline", true) -> 3
+                        repo.id.contains("kassra", true) -> 3
+                        repo.id.contains("onstreak", true) -> 3
+                        repo.id.contains("showbox-ting", true) -> 3
+                        repo.id.contains("niakvio", true) -> 4
                         repo.id.contains("all-in-one", true) -> 4
                         repo.id.contains("tapframe", true) -> 5
                         repo.id.contains("phisher", true) -> 6
                         repo.id.contains("yoruix", true) -> 7
                         repo.id.contains("anime-d3adlyrocket", true) -> 8
-                        else -> 1
+                        else -> 5
                     }
                 }
             }
-        val priorityBatchSize = if (isAnimeMedia) 4 else 3
+        val priorityBatchSize = if (isAnimeMedia) 10 else 7
         val hindiPriorityUrls = allNuvio.take(priorityBatchSize).map { it.manifestUrl }
         val generalUrls = allNuvio.drop(priorityBatchSize).map { it.manifestUrl }
         val allNuvioUrls = allNuvio.map { it.manifestUrl }
@@ -4182,9 +4204,6 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
 
         val directStremioAddons = enabledStremio.filter { addon ->
-            if (!isAnimeMedia && !isLikelyAnimeItem(item) && item.genreIds.isNotEmpty() && addon.id.equals("stremio-raghav-sources", true)) {
-                return@filter false
-            }
             !addon.id.equals("stremio-youtube-cinema", true) &&
                 !isP2pStremioAddon(addon)
         }.sortedBy { addon ->
@@ -4435,11 +4454,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                 instantDone.complete(Unit)
             }
 
-            // Wave 1A: Fast-Lane inbuilt QuickJS Nuvio (priority Hindi/Anime/Euthopiar repos) starts nearly immediately behind Wave 0B
+            // Wave 1A: Fast-Lane inbuilt QuickJS Nuvio (priority Hindi/Anime/Euthopiar repos) starts immediately in parallel at t=0ms
             if (hindiPriorityUrls.isNotEmpty()) {
                 launch {
                     try {
-                        withTimeoutOrNull(400L) { instantDone.await() }
                         val nuvioImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
                             ?: sharedImdbCache[targetAltTitlesKey]
                             ?: withTimeoutOrNull(450L) { imdbJob.await() }.orEmpty()
@@ -4481,11 +4499,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                 fastDone.complete(Unit)
             }
 
-            // Wave 1B: Remaining Fast-Lane inbuilt QuickJS Nuvio repos runs right behind Wave 1A with zero artificial sleep
+            // Wave 1B: Remaining Fast-Lane inbuilt QuickJS Nuvio repos starts immediately in parallel at t=0ms
             if (generalUrls.isNotEmpty()) {
                 launch {
                     try {
-                        withTimeoutOrNull(650L) { instantDone.await() }
                         val nuvioImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
                             ?: sharedImdbCache[targetAltTitlesKey]
                             ?: withTimeoutOrNull(600L) { imdbJob.await() }.orEmpty()
@@ -4523,12 +4540,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // Wave 2: Deep / Multi-hop inbuilt QuickJS Nuvio scrapers
+            // Wave 2: Deep / Multi-hop inbuilt QuickJS Nuvio scrapers start concurrently with Wave 0/1 (no artificial 1.5s gate)
             if (allNuvioUrls.isNotEmpty()) {
                 launch {
                     try {
-                        withTimeoutOrNull(900L) { instantDone.await() }
-                        withTimeoutOrNull(600L) { fastDone.await() }
                         val nuvioImdb = withTimeoutOrNull(1_000L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
                         val nuvioKitsu = (if (isAnimeMedia) withTimeoutOrNull(450L) { kitsuJob?.await() } else null) ?: quickNuvioKitsuDeferred.await()
                         val nuvioAlts = sharedAnimeAltTitlesCache[targetAltTitlesKey].orEmpty()
@@ -9586,46 +9601,87 @@ class AvoRepository(private val prefs: AppPreferences) {
 
     suspend fun checkProvidersHealth(providers: List<ProviderConfig>): Map<String, ProviderHealthEntry> = coroutineScope {
         if (providers.isEmpty()) return@coroutineScope emptyMap()
-        // Zero-backend direct on-device parallel health probe (no Render POST required)
-        val sem = Semaphore(8)
+        val sem = Semaphore(6)
+        val retryHttp1Client = client.newBuilder()
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .connectTimeout(9L, TimeUnit.SECONDS)
+            .readTimeout(10L, TimeUnit.SECONDS)
+            .build()
+
+        fun githubRawToJsDelivr(url: String): String? {
+            val m = Regex(
+                "^https?://raw\\.githubusercontent\\.com/([^/]+)/([^/]+)/(?:refs/heads/)?([^/]+)/(.+)$",
+                RegexOption.IGNORE_CASE
+            ).find(url.trim()) ?: return null
+            return "https://cdn.jsdelivr.net/gh/${m.groupValues[1]}/${m.groupValues[2]}@${m.groupValues[3]}/${m.groupValues[4]}"
+        }
+
+        fun probeOnce(url: String, useHttp1: Boolean, labelSuffix: String = ""): ProviderHealthEntry {
+            val startMs = System.currentTimeMillis()
+            val httpClient = if (useHttp1) retryHttp1Client else clientTimeout10s
+            return runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/json,text/plain,*/*")
+                    .header("Cache-Control", "no-cache")
+                    .header("User-Agent", PlayerPlaybackNetworking.DEFAULT_MOBILE_USER_AGENT)
+                    .build()
+                httpClient.newCall(req).execute().use { res ->
+                    val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                    val bodyPrefix = runCatching { res.peekBody(2048L).string() }.getOrDefault("")
+                    val status = when {
+                        res.isSuccessful && (bodyPrefix.contains("{") || bodyPrefix.contains("[") || bodyPrefix.contains("#EXT", true)) -> "online"
+                        res.code in 200..399 -> "degraded"
+                        res.code == 403 || res.code == 429 || res.code == 503 -> "degraded"
+                        else -> "offline"
+                    }
+                    ProviderHealthEntry(
+                        key = "",
+                        status = status,
+                        latencyMs = latency,
+                        detail = "HTTP ${res.code}$labelSuffix"
+                    )
+                }
+            }.getOrElse { err ->
+                ProviderHealthEntry(
+                    key = "",
+                    status = "offline",
+                    latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
+                    detail = "${err.javaClass.simpleName}$labelSuffix"
+                )
+            }
+        }
+
         providers.map { p ->
             async(Dispatchers.IO) {
                 sem.withPermit {
                     val rawManifest = p.manifestUrl.trim()
                     val isRelative = rawManifest.startsWith("/")
-                    val targetUrl = if (isRelative) resolveServerUrl(rawManifest) else rawManifest
-                    val startMs = System.currentTimeMillis()
-                    val probeResult = runCatching {
-                        val req = Request.Builder()
-                            .url(targetUrl)
-                            .header("Accept", "application/json,text/plain,*/*")
-                            .header("User-Agent", PlayerPlaybackNetworking.DEFAULT_MOBILE_USER_AGENT)
-                            .build()
-                        clientTimeout5s.newCall(req).execute().use { res ->
-                            val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
-                            val bodyPrefix = runCatching { res.peekBody(2048L).string() }.getOrDefault("")
-                            val status = when {
-                                res.isSuccessful && (bodyPrefix.contains("{") || bodyPrefix.contains("[") || bodyPrefix.contains("#EXT", true)) -> "online"
-                                res.code in 200..399 -> "degraded"
-                                res.code == 403 || res.code == 429 -> "degraded"
-                                else -> "offline"
-                            }
-                            ProviderHealthEntry(
-                                key = p.id,
-                                status = status,
-                                latencyMs = latency,
-                                detail = "HTTP ${res.code}"
-                            )
-                        }
-                    }.getOrElse { err ->
-                        ProviderHealthEntry(
+                    if (isRelative && prefs.isZeroBackendMode()) {
+                        return@withPermit p.id to ProviderHealthEntry(
                             key = p.id,
-                            status = "offline",
-                            latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
-                            detail = err.javaClass.simpleName
+                            status = "online",
+                            latencyMs = 1L,
+                            detail = "Built-in"
                         )
                     }
-                    p.id to probeResult
+                    val targetUrl = if (isRelative) resolveServerUrl(rawManifest) else rawManifest
+                    var result = probeOnce(targetUrl, useHttp1 = false)
+                    if (result.status == "offline") {
+                        val cdnUrl = githubRawToJsDelivr(targetUrl)
+                        if (cdnUrl != null) {
+                            val cdnRes = probeOnce(cdnUrl, useHttp1 = true, labelSuffix = " (CDN)")
+                            if (cdnRes.status != "offline") {
+                                result = cdnRes
+                            }
+                        } else {
+                            val retryRes = probeOnce(targetUrl, useHttp1 = true)
+                            if (retryRes.status != "offline") {
+                                result = retryRes
+                            }
+                        }
+                    }
+                    p.id to result.copy(key = p.id)
                 }
             }
         }.awaitAll().toMap()

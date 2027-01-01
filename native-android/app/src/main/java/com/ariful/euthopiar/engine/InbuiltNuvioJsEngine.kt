@@ -219,9 +219,9 @@ class InbuiltNuvioJsEngine(
     // NUVIO_JS_POLYFILL_BOOTSTRAP, compiled plugin AST, and plugin-internal caches (seed/cookie/domain) warm across runs.
     // Scaled down on 32-bit/low-RAM phones to keep native JS heap allocation well under the 32-bit VAS ceiling.
     private val vmThreadSeq = AtomicInteger(1)
-    private val vmPoolSize = if (is32BitProcess || isLowMemoryDevice) 6 else 8
-    private val warmVmIdleTtlMs = 2L * 60L * 1000L
-    private fun effectiveMaxWarmVmsPerSlot(): Int = 1
+    private val vmPoolSize = if (is32BitProcess || isLowMemoryDevice) 6 else 12
+    private val warmVmIdleTtlMs = 5L * 60L * 1000L
+    private fun effectiveMaxWarmVmsPerSlot(): Int = if (is32BitProcess || isLowMemoryDevice) 1 else 3
     private val slotPermits = Semaphore(vmPoolSize)
     private val vmSlots = Array(vmPoolSize) { idx -> VmSlot(idx) }
     private val vmPoolLock = Any()
@@ -368,14 +368,14 @@ class InbuiltNuvioJsEngine(
 
     private fun recordScraperFailure(scriptKey: String): Int {
         val prev = scraperStats[scriptKey]
-        val nextFails = ((prev?.consecutiveFailures ?: 0) + 1).coerceAtMost(15)
+        val nextFails = ((prev?.consecutiveFailures ?: 0) + 1).coerceAtMost(20)
         val nowMs = System.currentTimeMillis()
         // Conservative background auto-quarantine so transient network drops or busy slots
         // never permanently hide working scrapers across every movie, series, and anime.
         val quarantineMs = when {
-            nextFails >= 12 -> 4L * 60L * 60L * 1000L
-            nextFails >= 8 -> 45L * 60L * 1000L
-            nextFails >= 5 -> 10L * 60L * 1000L
+            nextFails >= 16 -> 2L * 60L * 60L * 1000L
+            nextFails >= 12 -> 20L * 60L * 1000L
+            nextFails >= 8 -> 5L * 60L * 1000L
             else -> 0L
         }
         val nextQuarantineUntil = if (quarantineMs > 0L) nowMs + quarantineMs else (prev?.quarantineUntilMs ?: 0L)
@@ -446,12 +446,12 @@ class InbuiltNuvioJsEngine(
         return cleared
     }
 
-    // Dedicated per-lane concurrency gates aligned tightly with vmPoolSize to avoid native QuickJS OOM crashes and socket starvation
-    private val scriptFetchGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 10 else 16)
-    private val instantRunGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 4 else 6)
-    private val fastRunGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 4 else 6)
-    private val deepRunGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 2 else 4)
-    private val globalManifestGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 8 else 12)
+    // Dedicated per-lane concurrency gates aligned with vmPoolSize and 24 active Nuvio repos to maximize parallel discovery without OOM
+    private val scriptFetchGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 12 else 24)
+    private val instantRunGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 6 else 10)
+    private val fastRunGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 6 else 10)
+    private val deepRunGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 3 else 6)
+    private val globalManifestGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 12 else 24)
 
     private val manifestCache = ConcurrentHashMap<String, CachedEntry<ManifestPayload>>()
     private val manifestInFlight = ConcurrentHashMap<String, CompletableDeferred<ManifestPayload?>>()
@@ -499,14 +499,14 @@ class InbuiltNuvioJsEngine(
         "starvo.site"
     )
 
-    private val manifestTtlMs = 30L * 60L * 1000L
+    private val manifestTtlMs = 45L * 60L * 1000L
     private val manifestDiskMaxAgeMs = 7L * 24L * 60L * 60L * 1000L
-    private val scriptTtlMs = 90L * 60L * 1000L
-    private val scriptDiskRefreshMs = 60L * 60L * 1000L
+    private val scriptTtlMs = 120L * 60L * 1000L
+    private val scriptDiskRefreshMs = 90L * 60L * 1000L
     private val scriptDiskMaxAgeMs = 14L * 24L * 60L * 60L * 1000L
     private val autoUpdateThrottleMs = 10L * 60L * 1000L
     private val autoUpdateIntervalMs = 30L * 60L * 1000L
-    private val resultTtlMs = 10L * 60L * 1000L
+    private val resultTtlMs = 20L * 60L * 1000L
     private val cooldownTtlMs = 25L * 1000L
 
     private val defaultUa =
@@ -521,11 +521,11 @@ class InbuiltNuvioJsEngine(
         RegexOption.IGNORE_CASE
     )
     private val animeScraperKeywords = Regex(
-        "anime|toon|ani|kurage|hianime|pahe|puretoons|animelok|animetsu|anizone|allwish",
+        "anime|toon|ani|kurage|hianime|pahe|puretoons|animelok|animetsu|anizone|allwish|aniflix|animejl|just4anime|watch-cartoon|kickassanime|animesky|animesdigital|anime-sama|animezey|anizen|anidb|dhakaflix|ctgmovies|kisskh|topcartoons|miruro|donghua|animecube|animewitcher|anim3rb|flicx",
         RegexOption.IGNORE_CASE
     )
     private val hindiScraperKeywords = Regex(
-        "hindi|hindmovie|hdhub|4khdhub|vegamovies|moviesdrive|movies4u|uhdmovies|multimovies|hdmovie2|desiflix|einthusan|cinezo|cncverse|palvio|plavio|netmirror|toonstream|puretoons|animesalt|animeworld|animedekho|toonhub|1tamilmv|zinkmovies|xdmovies|ctgmovies|flixindia|movieblast|bolly",
+        "hindi|hindmovie|hdhub|4khdhub|vegamovies|moviesdrive|movies4u|uhdmovies|multimovies|hdmovie2|desiflix|einthusan|cinezo|cncverse|palvio|plavio|netmirror|toonstream|puretoons|animesalt|animeworld|animedekho|toonhub|1tamilmv|zinkmovies|xdmovies|ctgmovies|flixindia|movieblast|bolly|rogmovies|bollyflix|dhakaflix",
         RegexOption.IGNORE_CASE
     )
     private val instantScraperIds = setOf(
@@ -536,7 +536,7 @@ class InbuiltNuvioJsEngine(
         "7clouds", "7cloud", "cb-7clouds", "cb-7cloud", "sevenclouds", "7movies", "cb-7movies",
         "movy", "bingr", "freekz", "fmovies", "netout", "arrowtv",
         "racz", "uhdmovies", "vegamovies", "movies4u", "moviesdrive", "cb-moviesdrive",
-        "punkflix", "vidbolt", "vidnest",
+        "punkflix", "vidbolt", "vidnest", "flystream", "vadapav", "flicx", "flixindia",
         "castle", "cb-castle", "desiflix", "cb-desiflix",
         "hindmoviez", "cb-hindmoviez", "4khdhub", "cb-4khdhub", "hdhub4u", "cb-hdhub4u", "hdhub",
         "vidrock", "vixsrc", "vidlink", "vidfast", "videasy", "1tamilmv",
@@ -545,10 +545,14 @@ class InbuiltNuvioJsEngine(
         "allwish", "cb-allwish", "vidnest-anime", "anizone", "animetsu", "kurage", "cb-kurage",
         "reanime", "cb-reanime", "hianime", "cb-hianime", "animekai", "cb-animekai",
         "animepahe", "cb-animepahe", "allanime", "cb-allanime", "animeworld", "cb-animeworld",
-        "animesalt", "cb-animesalt", "toonhub", "animelok"
+        "animesalt", "cb-animesalt", "toonhub", "animelok",
+        "aniflix-uno", "animejlprovider", "just4anime", "anidb", "watch-cartoon-online",
+        "kickassanime", "animesky", "animesdigital", "anime-sama", "animezey",
+        "dhakaflix", "ctgmovies", "topcartoons",
+        "donghuastream", "animecube", "animewitcher", "anim3rb"
     )
     private val instantScraperPattern = Regex(
-        "palvio|plavio|cncverse|cinezo|net[-_\\s]*mirror|net77|net11|7[-_\\s]*cloud|seven[-_\\s]*cloud|4khdhub|hdhub|desiflix|castle|movies4u|moviesdrive|uhdmovies|vegamovies|movy|bingr|7movies|punkflix|vidbolt|vidnest",
+        "palvio|plavio|cncverse|cinezo|net[-_\\s]*mirror|net77|net11|7[-_\\s]*cloud|seven[-_\\s]*cloud|4khdhub|hdhub|desiflix|castle|movies4u|moviesdrive|uhdmovies|vegamovies|movy|bingr|7movies|punkflix|vidbolt|vidnest|flystream|dhakaflix|flicx|flixindia",
         RegexOption.IGNORE_CASE
     )
     private val fastScraperIds = instantScraperIds + setOf(
@@ -559,8 +563,28 @@ class InbuiltNuvioJsEngine(
         "ls2allanimes", "cb-ls2allanimes", "animedekho", "anizen", "cb-anizen", "zinkmovies",
         "xdmovies", "dooflix", "ctgmovies", "cb-ctgmovies", "moonflix", "peachify", "cb-peachify",
         "gramcinema", "cb-gramcinema", "hdghartv", "cb-hdghartv", "fibwatch", "cb-fibwatch",
-        "cinefreak", "goated", "xpass", "1shows", "redflix"
+        "cinefreak", "goated", "xpass", "1shows", "redflix",
+        "rivestream", "rivestream-ru", "rivestream-app", "vuflix", "pstream", "hexa",
+        "shuttletv", "67movies", "meowtv", "boredflix", "overlook", "watchott",
+        "corsflix", "neonflix", "flixhq", "dahmermovies", "primesrc", "vidzee",
+        "vidcore", "vaplayer", "cinejoy", "rogmovies", "bollyflix", "kisskh",
+        "movienight", "xdownloader", "moviesmod", "hindmovie", "a111477", "stigstream", "movish",
+        "showbox", "cineby", "xprime", "mapple", "nakios", "onlykdrama", "tamilian", "moviesda",
+        "isaidub", "watch32", "hdrezka", "4khdhubtv", "4khdhub_yoruix", "4khdhub_murph",
+        "hdhub4u_murph", "oscartv", "cimacloud", "cinemabox", "dahmermovies-tv"
     )
+
+    private fun toJsDelivrFallbackUrl(url: String): String? {
+        val m = Regex(
+            "^https?://raw\\.githubusercontent\\.com/([^/]+)/([^/]+)/(?:refs/heads/)?([^/]+)/(.+)$",
+            RegexOption.IGNORE_CASE
+        ).find(url.trim()) ?: return null
+        val user = m.groupValues[1]
+        val repo = m.groupValues[2]
+        val branch = m.groupValues[3]
+        val path = m.groupValues[4]
+        return "https://cdn.jsdelivr.net/gh/$user/$repo@$branch/$path"
+    }
 
     private fun cacheKeyHash(url: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(url.toByteArray(StandardCharsets.UTF_8))
@@ -829,12 +853,22 @@ class InbuiltNuvioJsEngine(
                 val diskMeta = readDiskMeta("manifests", cleanUrl)
                 val useConditional = previousManifest != null
                 val cond = globalManifestGate.withPermit {
-                    httpGetConditional(
+                    val primary = httpGetConditional(
                         url = cleanUrl,
-                        timeoutSec = 7,
+                        timeoutSec = 8,
                         etag = if (useConditional) diskMeta?.etag.orEmpty() else "",
                         lastModified = if (useConditional) diskMeta?.lastModified.orEmpty() else ""
                     )
+                    if (primary is ConditionalResponse.Failed) {
+                        val cdnUrl = toJsDelivrFallbackUrl(cleanUrl)
+                        if (cdnUrl != null) {
+                            httpGetConditional(url = cdnUrl, timeoutSec = 8, etag = "", lastModified = "")
+                        } else {
+                            primary
+                        }
+                    } else {
+                        primary
+                    }
                 }
                 val ts = System.currentTimeMillis()
                 val result: ManifestPayload? = when (cond) {
@@ -952,11 +986,31 @@ class InbuiltNuvioJsEngine(
             val base = s.baseUrl.lowercase(Locale.US)
             return when {
                 base.contains("thearcreactorguy/plugins") -> 0
-                base.contains("sa7ani/cb-providers") -> 1
                 isAnime && base.contains("d3adlyrocket/anime-nuvio") -> 1
+                isAnime && base.contains("niakw/niakvio") -> 1
+                isAnime && base.contains("nuvioplugin/asura-providers") -> 1
+                isAnime && base.contains("abelmutinda9-rgb/onstreak") -> 1
+                isAnime && base.contains("dazaike/nuvio-flicx") -> 1
+                isAnime && base.contains("vanomarb/anime-scraper") -> 1
+                isAnime && base.contains("techenthusiast47/phisher-nuvio-providers") -> 1
+                isAnime && base.contains("itsmeadarsh2008/streamline") -> 2
+                isAnime && base.contains("codeinexo/dhakaflix-plugin") -> 2
+                isAnime && base.contains("d3adlyrocket/nuvio-tv") -> 2
+                isAnime && base.contains("mo7ammed64/nuvio-plugins") -> 3
+                base.contains("sa7ani/cb-providers") -> 1
                 base.contains("d3adlyrocket/hindi-nuvio") -> 2
+                base.contains("ummarm/doom-plug") -> 2
+                base.contains("mkv9903/nuvioproviders") -> 2
+                base.contains("phuanh004/direct-streams-providers") -> 2
+                base.contains("techenthusiast47/phisher-nuvio-providers") -> 2
+                base.contains("dazaike/nuvio-flicx") -> 2
+                base.contains("ahmedelkassrawy/nuvio-providers") -> 3
+                base.contains("ting1996/stream-nuvio-plugin") -> 3
                 base.contains("tapframe/nuvio-providers") -> 3
+                base.contains("abelmutinda9-rgb/onstreak") -> 3
                 base.contains("nuvioplugin/all-in-one-nuvio") -> 4
+                base.contains("itsmeadarsh2008/streamline") -> 4
+                base.contains("niakw/niakvio") -> 4
                 base.contains("yoruix/nuvio-providers") -> 5
                 base.contains("phisher98/nuvio-providers") -> 6
                 else -> 7
@@ -1040,7 +1094,7 @@ class InbuiltNuvioJsEngine(
             )
         )
 
-        // Cap duplicate forks per scraper family to 2 (3 for Hindi/regional priority, 4 for anime) so working mirror forks still resolve real streams
+        // Cap healthy duplicate forks per scraper family (2 default/Hindi, 3 anime) so 24 repos prioritize distinct fast providers; degraded forks still bypass the cap for failover
         val familyCounts = HashMap<String, Int>(64)
         val ordered = mutableListOf<ScraperMeta>()
         val nowMs = System.currentTimeMillis()
@@ -1049,9 +1103,9 @@ class InbuiltNuvioJsEngine(
             val prevCount = familyCounts[fam] ?: 0
             val metaText = "${s.id} ${s.name}"
             val cap = when {
-                isAnime && animeScraperKeywords.containsMatchIn(metaText) -> 5
-                hindiScraperKeywords.containsMatchIn(metaText) -> 4
-                else -> 3
+                isAnime && animeScraperKeywords.containsMatchIn(metaText) -> 3
+                hindiScraperKeywords.containsMatchIn(metaText) -> 2
+                else -> 2
             }
             if (prevCount >= cap) continue
             val scriptKey = "${s.baseUrl}/${s.filename}".lowercase(Locale.US)
@@ -1065,9 +1119,9 @@ class InbuiltNuvioJsEngine(
         }
 
         val maxBatch = when {
-            isAnime && lane == "instant" -> 56
-            isAnime && lane == "fast" -> 56
-            isAnime -> 48
+            isAnime && lane == "instant" -> 64
+            isAnime && lane == "fast" -> 64
+            isAnime -> 56
             lane == "instant" -> 48
             lane == "fast" -> 50
             else -> 42
@@ -1077,15 +1131,19 @@ class InbuiltNuvioJsEngine(
             return@coroutineScope StreamResolutionResult(emptyList(), emptyList())
         }
 
-        val execTimeoutMs = when (lane) {
-            "instant" -> 6_000L
-            "fast" -> 7_500L
-            else -> 9_000L
+        val execTimeoutMs = when {
+            isAnime && lane == "instant" -> 7_000L
+            isAnime && lane == "fast" -> 8_500L
+            isAnime -> 10_000L
+            lane == "instant" -> 5_200L
+            lane == "fast" -> 6_500L
+            else -> 8_000L
         }
-        val graceMs = when (lane) {
-            "instant" -> 2_200L
-            "fast" -> 2_800L
-            else -> 3_500L
+        val graceMs = when {
+            isAnime -> 3_500L
+            lane == "instant" -> 1_800L
+            lane == "fast" -> 2_300L
+            else -> 3_000L
         }
         val laneGate = when (lane) {
             "instant" -> instantRunGate
@@ -1126,8 +1184,8 @@ class InbuiltNuvioJsEngine(
                         ignoreCooldown = ignoreQuarantine
                     )
                     if (res.sources.isEmpty() && res.subtitles.isEmpty()) {
-                        // Allow Wave 1 / Wave 2 to retry IMDb-dependent scrapers if instant wave ran before IMDb resolved
-                        if (imdbId.isBlank()) {
+                        // Allow Wave 1 / Wave 2 to retry IMDb/Kitsu/altTitle-dependent scrapers if instant wave ran too early
+                        if (imdbId.isBlank() || (isAnime && (kitsuId.isBlank() || altTitles.isEmpty()))) {
                             claimedScriptKeys?.remove(scriptKey)
                         }
                         return@async
@@ -1156,10 +1214,15 @@ class InbuiltNuvioJsEngine(
                     }
                     if (freshSources.isNotEmpty()) {
                         val hitScrapers = scrapersWithHits.incrementAndGet()
-                        if ((lane == "instant" && hitScrapers >= 6 && uniqueSourceCount >= 14) ||
-                            (lane == "fast" && hitScrapers >= 8 && uniqueSourceCount >= 20) ||
-                            (lane == "deep" && hitScrapers >= 8 && uniqueSourceCount >= 20)
-                        ) {
+                        val enoughForEarlyExit = if (isAnime) {
+                            (lane == "instant" && hitScrapers >= 10 && uniqueSourceCount >= 24) ||
+                                (lane != "instant" && hitScrapers >= 12 && uniqueSourceCount >= 28)
+                        } else {
+                            (lane == "instant" && hitScrapers >= 6 && uniqueSourceCount >= 14) ||
+                                (lane == "fast" && hitScrapers >= 8 && uniqueSourceCount >= 20) ||
+                                (lane == "deep" && hitScrapers >= 8 && uniqueSourceCount >= 20)
+                        }
+                        if (enoughForEarlyExit) {
                             if (graceStarted.compareAndSet(false, true)) {
                                 val tJob = launch {
                                     kotlinx.coroutines.delay(graceMs)
@@ -1173,7 +1236,7 @@ class InbuiltNuvioJsEngine(
                     claimedScriptKeys?.remove(scriptKey)
                     throw c
                 } catch (_: Throwable) {
-                    if (imdbId.isBlank()) {
+                    if (imdbId.isBlank() || (isAnime && (kitsuId.isBlank() || altTitles.isEmpty()))) {
                         claimedScriptKeys?.remove(scriptKey)
                     }
                 } finally {
@@ -2191,7 +2254,7 @@ class InbuiltNuvioJsEngine(
             ) continue
             val isAnimeScraper = scraper.supportedTypes.any { it.equals("anime", true) } ||
                 animeScraperKeywords.containsMatchIn("${scraper.id} ${scraper.name}")
-            if (!(isAnimeScraper && altTitles.isEmpty()) &&
+            if (!isAnimeScraper &&
                 !isStreamTitleCompatible(hintFile.ifBlank { titleStr }, fallbackTitle, altTitles)
             ) continue
 
@@ -2382,7 +2445,7 @@ class InbuiltNuvioJsEngine(
         }
 
         val useConditional = !versionMismatch && (cachedDiskBody != null || readDiskCache("scripts", scriptUrl, scriptDiskMaxAgeMs) != null)
-        val cond = httpGetConditional(
+        val primaryCond = httpGetConditional(
             url = scriptUrl,
             timeoutSec = 9,
             etag = if (useConditional) diskMeta?.etag.orEmpty() else "",
@@ -2393,6 +2456,16 @@ class InbuiltNuvioJsEngine(
                 }
             }
         )
+        val cond = if (primaryCond is ConditionalResponse.Failed) {
+            val cdnUrl = toJsDelivrFallbackUrl(scriptUrl)
+            if (cdnUrl != null) {
+                httpGetConditional(url = cdnUrl, timeoutSec = 9, etag = "", lastModified = "")
+            } else {
+                primaryCond
+            }
+        } else {
+            primaryCond
+        }
         val ts = System.currentTimeMillis()
         return when (cond) {
             is ConditionalResponse.NotModified -> {

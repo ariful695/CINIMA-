@@ -439,7 +439,7 @@ object DefaultProviders {
             manifestUrl = "https://raw.githubusercontent.com/SA7ANI/cb-providers/main/manifest.json",
             kind = ProviderKind.NUVIO,
             tags = listOf("Hindi", "Dual Audio", "English"),
-            pluginCount = 29,
+            pluginCount = 30,
             category = "Nuvio"
         ),
         ProviderConfig(
@@ -472,7 +472,7 @@ object DefaultProviders {
             manifestUrl = "https://raw.githubusercontent.com/phisher98/nuvio-providers/refs/heads/main/manifest.json",
             kind = ProviderKind.NUVIO,
             tags = listOf("Hindi", "English"),
-            pluginCount = 25,
+            pluginCount = 21,
             category = "Nuvio"
         ),
         ProviderConfig(
@@ -494,18 +494,18 @@ object DefaultProviders {
             manifestUrl = "https://raw.githubusercontent.com/yoruix/nuvio-providers/refs/heads/main/manifest.json",
             kind = ProviderKind.NUVIO,
             tags = listOf("Hindi", "English", "Anime"),
-            pluginCount = 29,
+            pluginCount = 28,
             category = "Nuvio"
         ),
         ProviderConfig(
             id = "nuvio-anime-d3adlyrocket",
             name = "Anime Nuvio (HiAnime · AnimeKai · AllWish · AnimePahe)",
             author = "D3adlyRocket",
-            description = "Dedicated Anime Nuvio repository with Hindi, Japanese Sub & English Dub sources (AllWish, AniKotoTV, AnimeKai, AnimeSalt, AnimeWorld, AnimePahe).",
+            description = "Dedicated Anime Nuvio repository with Hindi, Japanese Sub & English Dub sources (AllAnime, AniKotoTV, AnimeKai, AnimeSalt, AnimeWorld, AnimePahe, Anime-Sama, AnimesDigital).",
             manifestUrl = "https://raw.githubusercontent.com/D3adlyRocket/Anime-Nuvio/refs/heads/main/manifest.json",
             kind = ProviderKind.NUVIO,
             tags = listOf("Anime", "Hindi", "Sub", "Dub"),
-            pluginCount = 6,
+            pluginCount = 9,
             category = "Anime"
         ),
         ProviderConfig(
@@ -516,7 +516,172 @@ object DefaultProviders {
             manifestUrl = "https://raw.githubusercontent.com/tapframe/nuvio-providers/main/manifest.json",
             kind = ProviderKind.NUVIO,
             tags = listOf("Anime", "Hindi", "English", "HLS"),
+            pluginCount = 28,
+            category = "Nuvio"
+        ),
+        ProviderConfig(
+            id = "nuvio-niakvio",
+            name = "NiakVIO (43 Anime, Movies & Series)",
+            author = "niakw",
+            description = "Large verified Nuvio v3 bundle with AniKotoTV, AniDB, AniFlix-Uno, AnimeJL, Kurage, WatchCartoonOnline, Movy, ArrowTV, FlixHQ, CorsFlix, NeonFlix, VuFlix, PStream & Hexa.",
+            manifestUrl = "https://raw.githubusercontent.com/niakw/NiakVIO/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("Anime", "English", "Hindi", "HLS"),
+            pluginCount = 43,
+            category = "Anime"
+        ),
+        ProviderConfig(
+            id = "nuvio-streamline",
+            name = "Streamline (Anime, Hindi & Direct HD)",
+            author = "itsmeadarsh2008",
+            description = "Port of CineStream with AniZone, AniDB, Just4Anime, VidLink, Videasy, VidZee, VidRock, VidFast, PrimeSrc, HDHub4u, UHDMovies, MoviesMod, MoviesDrive & VegaMovies.",
+            manifestUrl = "https://raw.githubusercontent.com/itsmeadarsh2008/Streamline/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("Anime", "Hindi", "English", "Dual Audio"),
+            pluginCount = 25,
+            category = "Anime"
+        ),
+        ProviderConfig(
+            id = "nuvio-asura",
+            name = "Asura Providers (Animetsu · AniKoto · Hindi HD)",
+            author = "NuvioPlugin",
+            description = "Curated bundle with Animetsu, AniKotoTV, KissKH, VegaMovies, MoviesDrive, HDHub4u, 4KHDHub, UHDMovies, HindMovie, Peachify, ZinkMovies & CineFreak.",
+            manifestUrl = "https://raw.githubusercontent.com/NuvioPlugin/asura-providers/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("Anime", "Hindi", "English"),
+            pluginCount = 17,
+            category = "Anime"
+        ),
+        ProviderConfig(
+            id = "nuvio-tv-d3adlyrocket",
+            name = "Nuvio-TV Fast Pack (AnimeKai · Direct HD)",
+            author = "D3adlyRocket",
+            description = "Lightweight Android-TV optimized scrapers: AnimeKai, 4KHDHub, DahmerMovies, HDHub4u, MoviesDrive, UHDMovies & VegaMovies.",
+            manifestUrl = "https://raw.githubusercontent.com/D3adlyRocket/Nuvio-TV/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("Anime", "Hindi", "English"),
+            pluginCount = 7,
+            category = "Nuvio"
+        ),
+        ProviderConfig(
+            id = "nuvio-dhakaflix",
+            name = "DhakaFlix BDIX (Anime · Bengali · Hindi)",
+            author = "codeineXO",
+            description = "High-speed DhakaFlix & CTGMovies BDIX index scrapers for Movies, TV Series, Anime & Cartoons.",
+            manifestUrl = "https://raw.githubusercontent.com/codeineXO/dhakaflix-plugin/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("Anime", "Bengali", "Hindi", "English"),
+            pluginCount = 2,
+            category = "Anime"
+        ),
+        ProviderConfig(
+            id = "nuvio-direct-streams",
+            name = "Direct Streams (7Movies · Movy · FlyStream)",
+            author = "phuanh004",
+            description = "Fast direct MP4/HLS/MKV streams with subtitles from 7Movies, Movy & FlyStream.",
+            manifestUrl = "https://raw.githubusercontent.com/phuanh004/direct-streams-providers/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("English", "Direct", "HLS"),
+            pluginCount = 3,
+            category = "Nuvio"
+        ),
+        ProviderConfig(
+            id = "nuvio-kassra",
+            name = "Kassra Direct (Vadapav · RiveStream · VuFlix)",
+            author = "ahmedelkassrawy",
+            description = "Direct scrapers including Videasy, Movy, VuFlix, RiveStream, 4KHDHub, Vadapav, MovieNight & XDownloader.",
+            manifestUrl = "https://raw.githubusercontent.com/ahmedelkassrawy/nuvio-providers/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("English", "Direct", "HLS"),
+            pluginCount = 9,
+            category = "Nuvio"
+        ),
+        ProviderConfig(
+            id = "nuvio-onstreak",
+            name = "OnStreak (63 Anime, Hindi & Direct HD)",
+            author = "abelmutinda9-rgb",
+            description = "Large verified bundle with 16 anime scrapers (HiAnime, AllAnime, Kurage, AniDB, AniKotoTV, Anime-Sama, AnimeDekho, AnimePahe, AnimeSalt, AnimeZey, AllWish, KissKH, ReAnime, TopCartoons, VidNest-Anime, ToonHub) plus Castle, HDHub4u, Movies4u, VegaMovies, VidLink & VidFast.",
+            manifestUrl = "https://raw.githubusercontent.com/abelmutinda9-rgb/onstreak/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("Anime", "Hindi", "English", "HLS"),
+            pluginCount = 63,
+            category = "Anime"
+        ),
+        ProviderConfig(
+            id = "nuvio-doom-plug",
+            name = "Doom-plug (Hindi · Tamil · Telugu · HD)",
+            author = "ummarm",
+            description = "Fast multi-language Indian & English bundle: 4KHDHub, 4KHDHubTV, HDHub4u, HindMoviez, MovieBlast, MoviesDrive & StreamFlix.",
+            manifestUrl = "https://raw.githubusercontent.com/ummarm/Doom-plug/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("Hindi", "English", "Dual Audio"),
+            pluginCount = 11,
+            category = "Nuvio"
+        ),
+        ProviderConfig(
+            id = "nuvio-flicx",
+            name = "Flicx (CNO HLS · Anime)",
+            author = "Dazaike",
+            description = "Fast direct fli.cx CNO HLS and ani.pm / Settlar anime scraper.",
+            manifestUrl = "https://raw.githubusercontent.com/Dazaike/nuvio-flicx/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("Anime", "English", "HLS"),
+            pluginCount = 1,
+            category = "Anime"
+        ),
+        ProviderConfig(
+            id = "nuvio-anime-vanomarb",
+            name = "AnimeCube & DonghuaStream",
+            author = "vanomarb",
+            description = "Dedicated anime and donghua Nuvio scrapers: DonghuaStream & AnimeCube.",
+            manifestUrl = "https://raw.githubusercontent.com/vanomarb/anime-scraper/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("Anime", "Sub", "Dub"),
+            pluginCount = 2,
+            category = "Anime"
+        ),
+        ProviderConfig(
+            id = "nuvio-phisher-mirror",
+            name = "Phisher Fast Mirror (HiAnime · MoviesDrive · XD)",
+            author = "TechEnthusiast47",
+            description = "Lightweight fast mirror with HiAnime, MoviesDrive & XDMovies.",
+            manifestUrl = "https://raw.githubusercontent.com/TechEnthusiast47/phisher-nuvio-providers/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("Anime", "Hindi", "English"),
+            pluginCount = 3,
+            category = "Anime"
+        ),
+        ProviderConfig(
+            id = "nuvio-mo7ammed64",
+            name = "Mo7AmMeD64 (AnimeWitcher · Anim3rb · OscarTV)",
+            author = "mo7AmMeD64",
+            description = "8 scrapers including AnimeWitcher, Anim3rb, OscarTV, CimaCloud, CinemaBox, Akwam, Cinemana & Cee.",
+            manifestUrl = "https://raw.githubusercontent.com/mo7AmMeD64/nuvio-plugins/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("Anime", "English", "HLS"),
             pluginCount = 8,
+            category = "Anime"
+        ),
+        ProviderConfig(
+            id = "nuvio-showbox-ting",
+            name = "ShowBox / FebBox Direct",
+            author = "ting1996",
+            description = "International ShowBox / FebBox direct stream scraper plugin for Nuvio.",
+            manifestUrl = "https://raw.githubusercontent.com/ting1996/stream-nuvio-plugin/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("English", "Direct"),
+            pluginCount = 1,
+            category = "Nuvio"
+        ),
+        ProviderConfig(
+            id = "nuvio-flixindia-mkv",
+            name = "FlixIndia Direct",
+            author = "mkv9903",
+            description = "Lightweight FlixIndia Indian & English stream scraper for Nuvio.",
+            manifestUrl = "https://raw.githubusercontent.com/mkv9903/NuvioProviders/main/manifest.json",
+            kind = ProviderKind.NUVIO,
+            tags = listOf("Hindi", "English", "Direct"),
+            pluginCount = 1,
             category = "Nuvio"
         )
     )

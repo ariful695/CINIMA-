@@ -343,8 +343,8 @@ private fun scoreServerChoice(
     val isShowcase = isFastDirectShowcaseSource(source)
     val isPriority = isPriorityDirectSource(source)
     var score = 0
-    if (isShowcase) score += if (remux) 320 else 750
-    if (isPlavioHdSource(source)) score += if (remux) 120 else 280
+    if (isShowcase) score += if (remux) 40 else 120
+    if (isPlavioHdSource(source)) score += if (remux) 15 else 40
     if (isPriority) score += 420
     if (source.isVerified) score += 500
     if (source.isDirectPlayable) score += 480
@@ -411,9 +411,10 @@ private fun autoplayTier(source: StreamSource): Int {
     val directMp4 = isDirectMp4Source(source)
     val isFastDirect = isPriorityDirectSource(source)
     val isRemux = source.url.contains("remux=1", ignoreCase = true)
+    val isFastMeasuredShowcase = isShowcase && (source.responseMs ?: source.pingMs)?.let { it <= 900L } == true
     return when {
-        (isEuthopiar || isShowcase) && !isRemux -> 0 // Euthopiar, PALVIO, cncverse, cinezo, net mirror, 7 clouds, 4khdhub always at the very top
-        (directMp4 || isFastDirect) && !isRemux -> 1 // Fastest direct MP4 or HLS CDN
+        (isEuthopiar || isFastMeasuredShowcase) && !isRemux -> 0 // Euthopiar or verified-fast showcase mirrors first
+        (directMp4 || isFastDirect || isShowcase) && !isRemux -> 1 // Fast direct MP4/HLS CDN and unverified showcase mirrors compete fairly
         source.isDirectPlayable && !isRemux -> 2 // Other direct HTTP playable stream
         !isRemux -> 3
         else -> 4 // Proxy remux fallback
@@ -712,9 +713,9 @@ private suspend fun probeTopAutoplayCandidates(
     isAnimeTarget: Boolean = false
 ): List<StreamSource> = coroutineScope {
     val probeTimeoutClient = sharedProbeClient.newBuilder()
-        .connectTimeout(900, TimeUnit.MILLISECONDS)
-        .readTimeout(900, TimeUnit.MILLISECONDS)
-        .callTimeout(1_200, TimeUnit.MILLISECONDS)
+        .connectTimeout(750, TimeUnit.MILLISECONDS)
+        .readTimeout(800, TimeUnit.MILLISECONDS)
+        .callTimeout(1_050, TimeUnit.MILLISECONDS)
         .build()
     val eligible = candidates.withIndex().filter { (_, src) ->
         !isP2pSource(src) &&
@@ -726,7 +727,7 @@ private suspend fun probeTopAutoplayCandidates(
         StreamAcceleratorEngine.isHostCoolingDown(src.url) ||
             StreamAcceleratorEngine.isHostPersistentlyUnhealthy(src.url)
     }
-    val targets = (if (healthyFirst.isNotEmpty()) healthyFirst else eligible).take(8)
+    val targets = (if (healthyFirst.isNotEmpty()) healthyFirst else eligible).take(12)
     if (targets.isEmpty()) return@coroutineScope candidates
 
     val topTargetIdx = targets.first().index
@@ -896,10 +897,10 @@ private suspend fun resolveBestAutoplayStreamUncached(
                     val diverseBatch = buildList {
                         val seenProviders = HashSet<String>()
                         rankedUnprobed.forEach { cand ->
-                            if (size < 8 && seenProviders.add(cand.providerName.lowercase())) add(cand)
+                            if (size < 12 && seenProviders.add(cand.providerName.lowercase())) add(cand)
                         }
                         rankedUnprobed.forEach { cand ->
-                            if (size < 8 && none { it.url == cand.url }) add(cand)
+                            if (size < 12 && none { it.url == cand.url }) add(cand)
                         }
                     }
                     // Release unpicked URLs so a later batch or second-chance pass can probe them if needed

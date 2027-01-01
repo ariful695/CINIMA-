@@ -1247,16 +1247,17 @@ private fun ServerSourceCard(
             else -> "1080p"
         }
     }
-    val speedDescriptor = remember(source.isReachable, isShowcase, isPartCached, source.pingMs, source.responseMs, resolutionText) {
+    val speedDescriptor = remember(source.isReachable, isShowcase, isPartCached, isDirectMp4, source.pingMs, source.responseMs, resolutionText) {
         val ms = source.responseMs ?: source.pingMs
         when {
             source.isReachable == false -> "Offline Mirror"
             isPartCached -> "Instant Ready"
-            isShowcase -> "Ultra Fast"
-            ms != null && ms <= 60L -> "Ultra Fast"
-            ms != null && ms <= 120L -> "High Quality"
+            ms != null && ms <= 120L -> "Ultra Fast"
+            ms != null && ms <= 350L -> "Fast"
+            ms != null && ms <= 800L -> "Moderate"
+            ms != null -> "Slow"
             resolutionText == "480p" || resolutionText == "360p" -> "Low Data"
-            isDirectMp4 -> "Fast"
+            isDirectMp4 || isShowcase -> "Direct"
             else -> "Stable"
         }
     }
@@ -1277,15 +1278,15 @@ private fun ServerSourceCard(
         source.isReachable == false -> "Offline"
         measuredMs != null -> "$measuredMs ms"
         isPartCached -> "Ready"
-        isShowcase -> "Fast"
+        isShowcase -> "Checking"
         else -> "Unverified"
     }
     val latencyColor = when {
         source.isReachable == false -> Color(0xFFF87171)
-        measuredMs != null && measuredMs <= 80L -> Color(0xFF22C55E)
-        measuredMs != null && measuredMs <= 160L -> Color(0xFFFACC15)
+        measuredMs != null && measuredMs <= 120L -> Color(0xFF22C55E)
+        measuredMs != null && measuredMs <= 350L -> Color(0xFFFACC15)
         measuredMs != null -> Color(0xFFE2E8F0)
-        isPartCached || isShowcase -> Color(0xFF22C55E)
+        isPartCached -> Color(0xFF22C55E)
         else -> Color(0xFF9CA3AF)
     }
 
