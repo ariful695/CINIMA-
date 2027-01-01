@@ -57,9 +57,9 @@ object StreamingPlaybackCacheManager {
         val is32Bit = Build.SUPPORTED_64_BIT_ABIS.isEmpty()
         val maxHeapMb = (Runtime.getRuntime().maxMemory() / (1024L * 1024L)).toInt().coerceAtLeast(128)
         when {
-            is32Bit || maxHeapMb <= 192 -> 16 * 1024 * 1024 // 16MB safe cap on 32-bit/low-RAM
-            maxHeapMb <= 320 -> 28 * 1024 * 1024 // 28MB mid-range cap
-            else -> 48 * 1024 * 1024 // 48MB zero-disk-I/O RAM buffer on modern phones
+            is32Bit || maxHeapMb <= 192 -> 12 * 1024 * 1024 // 12MB safe cap on 32-bit/low-RAM
+            maxHeapMb <= 320 -> 24 * 1024 * 1024 // 24MB mid-range cap
+            else -> 36 * 1024 * 1024 // 36MB zero-disk-I/O RAM buffer leaving headroom for QuickJS + ExoPlayer
         }
     }
     private const val DEFAULT_INITIAL_BITRATE_ESTIMATE = 6_000_000L
@@ -774,9 +774,9 @@ object StreamingPlaybackCacheManager {
             isLowRam -> 45_000
             else -> (bufferMbPref * 1_000).coerceIn(50_000, 90_000)
         }
-        val rawStartupMs = if (startupPrebufferSeconds <= 1) 400 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
+        val rawStartupMs = if (startupPrebufferSeconds <= 1) 350 else (startupPrebufferSeconds.coerceIn(1, 15) * 1_000)
         val playStartMs = (if (isLive) 300 else rawStartupMs).coerceAtMost(minBufferMs - 500)
-        val rebufferMs = (if (isLive) 700 else maxOf(playStartMs + 400, 900)).coerceAtMost(minBufferMs)
+        val rebufferMs = (if (isLive) 700 else maxOf(playStartMs + 350, 850)).coerceAtMost(minBufferMs)
 
         return DefaultLoadControl.Builder()
             .setTargetBufferBytes(targetBufferBytes)

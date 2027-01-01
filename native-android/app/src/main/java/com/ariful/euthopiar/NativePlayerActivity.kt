@@ -1171,7 +1171,8 @@ class NativePlayerActivity : AppCompatActivity() {
                         repository = lazyLiveRepository,
                         target = target,
                         preferredQuality = preferredQuality,
-                        initialSourceTimeoutMs = 4_200L
+                        initialSourceTimeoutMs = 8_500L,
+                        preferHindi = prefs.getSettingBoolean("default_prefer_hindi_dual", true)
                     )
                 }
             } catch (c: CancellationException) {
@@ -6021,6 +6022,7 @@ class NativePlayerActivity : AppCompatActivity() {
             explicitSwitchResumePosMs = -1L
         }
         currentFallbackIdx = if (mirrorIndex in fallbackUrls.indices) mirrorIndex else -1
+        respectUserSelection = true
         resetPerServerRecoveryFlags()
         if (!isLive && preserved >= 1_000L) {
             activeSeekPendingMs = preserved
@@ -7509,7 +7511,7 @@ class NativePlayerActivity : AppCompatActivity() {
             val mediaSource = if (dsFactory != null && isExplicitHls && drm == null) {
                 runCatching {
                     HlsMediaSource.Factory(dsFactory)
-                        .setAllowChunklessPreparation(false)
+                        .setAllowChunklessPreparation(true)
                         .createMediaSource(mediaItem)
                 }.getOrElse {
                     sourceFactory?.createMediaSource(mediaItem)

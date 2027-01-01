@@ -713,7 +713,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
 
         private val ANIME_TITLE_HINT_REGEX = Regex(
-            "\\b(?:anime|donghua|dora?e?mon|nobita|crayon\\s*shin|shin\\s*chan|shinchan|kiteretsu|hattori|perman|chibi\\s*maruko|beyblade|naruto|boruto|one\\s*piece|bleach|dragon\\s*ball|jujutsu|jujitsu|demon\\s*slayer|kimetsu|attack\\s*on\\s*titan|shingeki|solo\\s*leveling|chainsaw\\s*man|reze\\s*arc|spy\\s*x\\s*family|death\\s*note|sakamoto|dan\\s*da\\s*dan|dandadan|kaiju\\s*no|blue\\s*lock|blue\\s*box|tokyo\\s*revengers|one\\s*punch|mob\\s*psycho|overlord|re:?zero|mushoku|frieren|haikyuu?|gintama|detective\\s*conan|lupin|pok[eé]mon|pokimon|digimon|yu-?gi-?oh|fairy\\s*tail|black\\s*clover|dr\\.?\\s*stone|fire\\s*force|vinland|berserk|hellsing|code\\s*geass|cowboy\\s*bebop|evangelion|ghibli|suzume|your\\s*name|kimi\\s*no\\s*na|tenki\\s*no\\s*ko|weathering\\s*with\\s*you|spirited\\s*away|boku\\s*no\\s*hero|my\\s*hero\\s*academia|hunter\\s*x\\s*hunter|fullmetal|steins;?gate|konosuba|mashle|wind\\s*breaker|apothecary|shangri|tensei|slime|isekai|eminence|baki|kengan|jojo|monogatari)\\b",
+            "\\b(?:anime|donghua|dora?e?mon|nobita|shizuka|gian|suneo|crayon\\s*shin|shin\\s*chan|shinchan|kiteretsu|hattori|perman|chibi\\s*maruko|beyblade|chhota\\s*bheem|motu\\s*patlu|ben\\s*10|oggy|tom\\s*and\\s*jerry|cartoon|naruto|boruto|one\\s*piece|bleach|dragon\\s*ball|jujutsu|jujitsu|demon\\s*slayer|kimetsu|attack\\s*on\\s*titan|shingeki|solo\\s*leveling|chainsaw\\s*man|reze\\s*arc|spy\\s*x\\s*family|death\\s*note|sakamoto|dan\\s*da\\s*dan|dandadan|kaiju\\s*no|blue\\s*lock|blue\\s*box|tokyo\\s*revengers|one\\s*punch|mob\\s*psycho|overlord|re:?zero|mushoku|frieren|haikyuu?|gintama|detective\\s*conan|lupin|pok[eé]mon|pokimon|digimon|yu-?gi-?oh|fairy\\s*tail|black\\s*clover|dr\\.?\\s*stone|fire\\s*force|vinland|berserk|hellsing|code\\s*geass|cowboy\\s*bebop|evangelion|ghibli|suzume|your\\s*name|kimi\\s*no\\s*na|tenki\\s*no\\s*ko|weathering\\s*with\\s*you|spirited\\s*away|boku\\s*no\\s*hero|my\\s*hero\\s*academia|hunter\\s*x\\s*hunter|fullmetal|steins;?gate|konosuba|mashle|wind\\s*breaker|apothecary|shangri|tensei|slime|isekai|eminence|baki|kengan|jojo|monogatari)\\b",
             RegexOption.IGNORE_CASE
         )
 
@@ -4094,7 +4094,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         val cacheAgeMs = if (cacheEntry != null) System.currentTimeMillis() - cacheEntry.first else Long.MAX_VALUE
         if (cacheEntry != null && cacheEntry.second.sources.isNotEmpty() && cacheAgeMs < RESOLVED_STREAMS_STALE_TTL_MS) {
             send(cacheEntry.second.copy(plavioCompleted = true))
-            val hasRichCache = cacheEntry.second.sources.size >= 10 && cacheEntry.second.plavioCompleted
+            val hasRichCache = cacheEntry.second.sources.size >= 24 && cacheEntry.second.plavioCompleted
             if (hasRichCache && cacheAgeMs < RESOLVED_STREAMS_FRESH_TTL_MS) {
                 return@channelFlow
             }
