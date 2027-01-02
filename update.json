@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.448",
-  "latestVersionCode": 448,
+  "latestVersion": "1.2.449",
+  "latestVersionCode": 449,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.448-448/AVOPLAY.apk",
-  "sha256": "a33c1db3b253d51f282b92f67a07a3cddac69e20f8d601dc8f00802285ceadf1",
-  "fileSizeBytes": 49943956,
-  "releaseNotes": "• fix(player): fully qualify AnimatedVisibility in NativePlayerActivity\n• feat(player): add configurable RAM cache limits and scale-morph overlay transitions\n• fix(player): optimize streaming performance and timeout handling",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.449-449/AVOPLAY.apk",
+  "sha256": "3c1ed5c36e76fcc24852d0d566cba6ed3d8ac49d116b34aec977d75bc3cc66db",
+  "fileSizeBytes": 49940408,
+  "releaseNotes": "• fix(playback): improve stream failover and JS engine capacity\n• fix(player): fully qualify AnimatedVisibility in NativePlayerActivity\n• feat(player): add configurable RAM cache limits and scale-morph overlay transitions",
   "forceUpdate": false,
-  "updatedAt": "2027-01-01T17:19:13.206Z"
+  "updatedAt": "2027-01-02T06:09:26.820Z"
 }
