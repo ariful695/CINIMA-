@@ -46,9 +46,9 @@ private class ProbeTiming {
 
 private val sharedProbeClient: OkHttpClient by lazy {
     PlayerPlaybackNetworking.probeHttpClient.newBuilder()
-        .connectTimeout(1_600, TimeUnit.MILLISECONDS)
-        .readTimeout(2_000, TimeUnit.MILLISECONDS)
-        .callTimeout(2_800, TimeUnit.MILLISECONDS)
+        .connectTimeout(1_300, TimeUnit.MILLISECONDS)
+        .readTimeout(1_500, TimeUnit.MILLISECONDS)
+        .callTimeout(2_000, TimeUnit.MILLISECONDS)
         .eventListenerFactory { call ->
             val timing = call.request().tag(ProbeTiming::class.java)
             object : EventListener() {
@@ -77,9 +77,9 @@ internal suspend fun benchmarkServerSources(sources: List<StreamSource>): List<S
     val probeIndices = sources.mapIndexedNotNull { idx, source ->
         val clean = source.url.trim()
         if (!isP2pSource(source) && (clean.startsWith("https://", true) || clean.startsWith("http://", true))) idx else null
-    }.take(16).toSet()
+    }.take(48).toSet()
 
-    val gate = Semaphore(8)
+    val gate = Semaphore(16)
     sources.mapIndexed { idx, source ->
         async {
             if (!probeIndices.contains(idx)) {
@@ -124,8 +124,28 @@ internal suspend fun benchmarkServerSources(sources: List<StreamSource>): List<S
                             }
                             if (!response.isSuccessful && response.code != 206) {
                                 val errCt = response.header("Content-Type").orEmpty().lowercase()
+                                val errPeek = if (response.code in listOf(401, 403, 429)) {
+                                    try {
+                                        val buf = ByteArray(512)
+                                        val n = response.body?.byteStream()?.read(buf) ?: 0
+                                        if (n > 0) String(buf, 0, n, Charsets.UTF_8) else ""
+                                    } catch (_: Exception) {
+                                        ""
+                                    }
+                                } else ""
                                 val definitivelyDead = response.code in listOf(404, 410, 451) ||
-                                    (response.code == 403 && (PlayerPlaybackNetworking.isPreSignedStorageUrl(response.request.url) || errCt.contains("xml") || errCt.contains("html") || errCt.contains("json")))
+                                    (response.code == 403 && (
+                                        PlayerPlaybackNetworking.isPreSignedStorageUrl(response.request.url) ||
+                                            errCt.contains("xml") ||
+                                            errCt.contains("html") ||
+                                            errCt.contains("json") ||
+                                            errCt.contains("text/plain") ||
+                                            cleanUrl.contains("workers.dev", true) ||
+                                            (errPeek.isNotBlank() && isNonPlayableErrorPayload(errCt, errPeek))
+                                        ))
+                                if (definitivelyDead) {
+                                    StreamAcceleratorEngine.recordProbeOutcome(cleanUrl, false, headerTimeMs, response.code)
+                                }
                                 return@withContext source.copy(
                                     pingMs = headerTimeMs,
                                     connectMs = connectMs,
@@ -771,7 +791,7 @@ private suspend fun probeTopAutoplayCandidates(
         StreamAcceleratorEngine.isHostCoolingDown(src.url) ||
             StreamAcceleratorEngine.isHostPersistentlyUnhealthy(src.url)
     }
-    val targets = (if (healthyFirst.isNotEmpty()) healthyFirst else eligible).take(12)
+    val targets = (if (healthyFirst.isNotEmpty()) healthyFirst else eligible).take(16)
     if (targets.isEmpty()) return@coroutineScope candidates
 
     val topTargetIdx = targets.first().index
@@ -812,8 +832,12 @@ private suspend fun probeTopAutoplayCandidates(
                         totalSizeBytes != null &&
                         totalSizeBytes in 1L until minMovieProbeBytes
                     val isHtmlOrJson = !isHlsManifest && !isDashManifest && isNonPlayableErrorPayload(ct, head)
-                    val isExpiredPreSigned = res.code == 403 &&
-                        (isHtmlOrJson || PlayerPlaybackNetworking.isPreSignedStorageUrl(res.request.url))
+                    val isExpiredPreSigned = res.code == 403 && (
+                        isHtmlOrJson ||
+                            ct.contains("text/plain") ||
+                            cleanUrl.contains("workers.dev", true) ||
+                            PlayerPlaybackNetworking.isPreSignedStorageUrl(res.request.url)
+                        )
                     val resolvedFormat = when {
                         isHlsManifest -> "hls"
                         isDashManifest -> "dash"
@@ -870,7 +894,7 @@ private suspend fun probeTopAutoplayCandidates(
         }
     }
 
-    withTimeoutOrNull(950L) {
+    withTimeoutOrNull(1_100L) {
         firstWinner.await()
     }
     jobs.forEach { it.cancel() }

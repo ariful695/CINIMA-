@@ -52,7 +52,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -947,7 +946,7 @@ private fun AvoPlayNativeApp(
                     !it.url.contains("/api/torrent/stream", true)
             }
             .distinctBy { it.url }
-            .take(36)
+            .take(120)
         fallbackSources.take(2).forEach { backup ->
             val backupUrl = backup.url.trim()
             if (backupUrl.startsWith("http", true) && !backupUrl.startsWith("stremio-lazy://", true)) {

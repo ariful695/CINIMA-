@@ -1705,35 +1705,46 @@ fun GenreChipsRow(
 }
 
 /**
- * Material 3 Expressive morphing shape loader: smoothly cycles between
- * a rounded superellipse, 4-lobe clover, 6-scallop flower, and 8-petal burst.
+ * Material 3 Expressive 7-shape morphing loading indicator:
+ * smoothly cycles across SoftBurst, Cookie9Sided, Pentagon, Pill,
+ * Sunny, Cookie4Sided, and Oval while rotating continuously.
  */
 @Composable
 fun Material3ExpressiveLoader(
     modifier: Modifier = Modifier,
     size: Dp = 36.dp,
     color: Color = LocalAccentColor.current,
-    containerColor: Color = Color.Transparent
+    containerColor: Color = Color.Transparent,
+    animate: Boolean = true
 ) {
-    val transition = rememberInfiniteTransition(label = "m3ExpressiveLoader")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "m3MorphPhase"
-    )
-    val rotation by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "m3MorphRotation"
-    )
+    val morphPhase: Float
+    val rotationDeg: Float
+    if (animate) {
+        val transition = rememberInfiniteTransition(label = "m3ExpressiveLoader")
+        val p by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 7f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 4550, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "m3MorphPhase"
+        )
+        val rot by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 4550, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "m3MorphRotation"
+        )
+        morphPhase = p
+        rotationDeg = rot
+    } else {
+        morphPhase = 0f
+        rotationDeg = 0f
+    }
     val morphPath = remember { Path() }
 
     Box(
@@ -1756,32 +1767,66 @@ fun Material3ExpressiveLoader(
             val h = this.size.height
             val cx = w / 2f
             val cy = h / 2f
-            val rBase = minOf(w, h) * 0.42f
+            val rBase = minOf(w, h) * 0.43f
 
-            // Morph weights across 4 M3 shapes cleanly without abrupt jumps
-            val t4 = 0.5f - 0.5f * cos(phase * 2.0 * PI).toFloat()
-            val t8 = 0.5f - 0.5f * cos((phase * 2.0 * PI) + PI * 0.65).toFloat()
-            val squircleWeight = (1f - t4) * 0.12f
+            fun shapeRadius(shapeIdx: Int, theta: Double): Float {
+                val c = cos(theta)
+                val s = sin(theta)
+                return when (shapeIdx % 7) {
+                    // 0: SoftBurst (10-point soft rounded starburst)
+                    0 -> (0.85 + 0.15 * cos(10.0 * theta)).toFloat()
+                    // 1: Cookie9Sided (9-lobed scalloped cookie)
+                    1 -> (0.87 + 0.13 * cos(9.0 * theta)).toFloat()
+                    // 2: Pentagon (5-sided rounded polygon)
+                    2 -> {
+                        val sector = (2.0 * PI) / 5.0
+                        val local = ((theta % sector) + sector) % sector - (sector / 2.0)
+                        val poly = (cos(PI / 5.0) / cos(local)).coerceIn(0.65, 1.05)
+                        (0.62 * poly + 0.30).toFloat()
+                    }
+                    // 3: Pill (rounded capsule / stadium)
+                    3 -> {
+                        val ax = abs(c) / 1.04
+                        val ay = abs(s) / 0.56
+                        val denom = (ax.pow(3.2) + ay.pow(3.2)).coerceAtLeast(1e-6)
+                        (denom.pow(-1.0 / 3.2)).toFloat().coerceIn(0.48f, 1.05f)
+                    }
+                    // 4: Sunny (8-ray rounded sun)
+                    4 -> (0.82 + 0.18 * cos(8.0 * theta)).toFloat()
+                    // 5: Cookie4Sided (4-lobe rounded clover/cookie)
+                    5 -> (0.79 + 0.21 * cos(4.0 * theta)).toFloat()
+                    // 6: Oval (soft organic oval)
+                    else -> {
+                        val ax = abs(c) / 1.02
+                        val ay = abs(s) / 0.72
+                        val denom = (ax.pow(2.2) + ay.pow(2.2)).coerceAtLeast(1e-6)
+                        (denom.pow(-1.0 / 2.2)).toFloat().coerceIn(0.55f, 1.04f)
+                    }
+                }
+            }
+
+            val wrapped = ((morphPhase % 7f) + 7f) % 7f
+            val idxA = wrapped.toInt().coerceIn(0, 6)
+            val idxB = (idxA + 1) % 7
+            val localT = wrapped - idxA.toFloat()
+            val activeT = ((localT - 0.18f) / 0.82f).coerceIn(0f, 1f)
+            val easedT = activeT * activeT * (3f - 2f * activeT)
+            val beatRotDeg = (idxA.toFloat() + easedT) * (360f / 7f)
 
             morphPath.reset()
-            val steps = 72
+            val steps = 84
             for (i in 0..steps) {
                 val theta = (i.toDouble() / steps.toDouble()) * (2.0 * PI)
-                val cosT = cos(theta)
-                val sinT = sin(theta)
-                val cos4 = cos(4.0 * theta)
-                val cos8 = cos(8.0 * theta)
-                val squircle = squircleWeight * (cos4.toFloat())
-                val clover4 = (t4 * 0.22f) * (cos4.toFloat())
-                val scallop8 = (t8 * 0.14f) * (cos8.toFloat())
-                val r = rBase * (1f + clover4 + scallop8 - squircle)
-                val px = cx + (r * cosT.toFloat())
-                val py = cy + (r * sinT.toFloat())
+                val rA = shapeRadius(idxA, theta)
+                val rB = shapeRadius(idxB, theta)
+                val r = rBase * (rA + (rB - rA) * easedT)
+                val px = cx + (r * cos(theta).toFloat())
+                val py = cy + (r * sin(theta).toFloat())
                 if (i == 0) morphPath.moveTo(px, py) else morphPath.lineTo(px, py)
             }
             morphPath.close()
 
-            rotate(degrees = rotation, pivot = Offset(cx, cy)) {
+            rotate(degrees = rotationDeg + beatRotDeg, pivot = Offset(cx, cy)) {
                 drawPath(path = morphPath, color = color)
             }
         }

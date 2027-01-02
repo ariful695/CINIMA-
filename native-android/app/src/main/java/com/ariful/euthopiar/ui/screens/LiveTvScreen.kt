@@ -1004,8 +1004,13 @@ fun LiveTvScreen(
     fun openEventPlayback(ev: LiveEventItem) {
         if (resolvingEventId != null || resolvingChannelId != null) return
         val effStatus = AvoRepository.resolveEffectiveLiveStatus(ev, nowMs)
+        if (effStatus == "recent") {
+            Toast.makeText(context, "This match has already ended.", Toast.LENGTH_SHORT).show()
+            return
+        }
 
-        if (effStatus == "upcoming" && !ev.hasDedicatedStream && ev.channels.isEmpty()) {
+        val chId = ev.channelId
+        if (effStatus == "upcoming" && !ev.hasDedicatedStream && ev.channels.isEmpty() && chId.isNullOrBlank()) {
             Toast.makeText(
                 context,
                 "Match hasn't started yet · Broadcast streams open near kick-off.",
@@ -1017,7 +1022,14 @@ fun LiveTvScreen(
         val hasDirectPlayableInList = ev.channels.any {
             it.streamUrl.isNotBlank() && !it.streamUrl.startsWith("stremio-lazy://", ignoreCase = true)
         }
-        val chId = ev.channelId
+        val extraBackupMatches = repository.findLiveFallbackChannelsForEvent(
+            title = ev.title,
+            teamA = ev.teamA,
+            teamB = ev.teamB,
+            category = ev.category,
+            excludeUrls = ev.channels.map { it.streamUrl }.toSet(),
+            memoryOnly = true
+        )
         val isLazyCricfyEvent = chId != null && chId.startsWith("stremio-lazy://", ignoreCase = true)
         if (isLazyCricfyEvent && !hasDirectPlayableInList) {
             scope.launch {
@@ -1061,8 +1073,9 @@ fun LiveTvScreen(
             return
         }
 
+        val mergedEvAndBackups = (ev.channels + extraBackupMatches).distinctBy { it.streamUrl }
         val rankedEvChannels = rankLiveFeedsWithLanguage(
-            ev.channels,
+            mergedEvAndBackups,
             selectedLanguageFilter,
             preferredAudioCodes,
             ev.title
@@ -1559,16 +1572,31 @@ fun LiveTvScreen(
         } ?: groupedChannels.firstOrNull()
     }
 
-    // Re-evaluate event status against current clock so ended matches leave LIVE automatically
+    // Re-evaluate event status against current clock and drop ended or unstreamable live cards
     val resolvedEvents = remember(events, nowMs) {
-        events.map { ev ->
+        events.mapNotNull { ev ->
             val effective = AvoRepository.resolveEffectiveLiveStatus(ev, nowMs)
-            if (effective == ev.status && (effective == "live") == ev.isLive) ev
+            if (effective == "recent") return@mapNotNull null
+            val updated = if (effective == ev.status && (effective == "live") == ev.isLive) ev
             else ev.copy(
                 status = effective,
                 isLive = effective == "live",
-                statusText = if (effective == "recent" && ev.status == "live") "ENDED" else ev.statusText
+                statusText = when (effective) {
+                    "live" -> "LIVE"
+                    "upcoming" -> ev.statusText.ifBlank { "UPCOMING" }
+                    else -> ev.statusText
+                }
             )
+            if (updated.status == "live" &&
+                !updated.hasDedicatedStream &&
+                updated.channels.isEmpty() &&
+                updated.channelId.isNullOrBlank() &&
+                updated.streamUrl.isNullOrBlank()
+            ) {
+                null
+            } else {
+                updated
+            }
         }
     }
 
@@ -1627,8 +1655,10 @@ fun LiveTvScreen(
             .distinctBy { it.label.lowercase() }
     }
 
-    val hubFeaturedEvent = remember(events) {
-        events.firstOrNull { it.isLive } ?: events.firstOrNull()
+    val hubFeaturedEvent = remember(resolvedEvents) {
+        resolvedEvents.firstOrNull {
+            it.isLive && (it.hasDedicatedStream || it.channels.isNotEmpty() || !it.channelId.isNullOrBlank() || !it.streamUrl.isNullOrBlank())
+        } ?: resolvedEvents.firstOrNull { it.isLive } ?: resolvedEvents.firstOrNull()
     }
 
     Box(
@@ -1723,7 +1753,7 @@ fun LiveTvScreen(
                             verticalArrangement = Arrangement.spacedBy(20.dp)
                         ) {
                             // Section 1: Matches > Edge-to-edge diagonal split-color cards (242x168dp)
-                            if (events.isNotEmpty()) {
+                            if (resolvedEvents.isNotEmpty()) {
                                 item(key = "matchesCarouselSection") {
                                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                         CarouselRowHeader(
@@ -1734,7 +1764,7 @@ fun LiveTvScreen(
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                             contentPadding = PaddingValues(horizontal = 16.dp)
                                         ) {
-                                            itemsIndexed(events.take(12), key = { idx, ev -> "hub-diag-$idx-${ev.id}" }) { _, ev ->
+                                            itemsIndexed(resolvedEvents.take(16), key = { idx, ev -> "hub-diag-$idx-${ev.id}" }) { _, ev ->
                                                 DiagonalSplitMatchCard(
                                                     event = ev,
                                                     nowMs = nowMs,
@@ -1859,10 +1889,10 @@ fun LiveTvScreen(
                     }
 
                     "all_matches" -> {
-                        if (events.isEmpty()) {
+                        if (displayedEvents.isEmpty()) {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Text(
-                                    text = "No matches loaded right now",
+                                    text = "No live or upcoming matches right now",
                                     color = Color.White.copy(alpha = 0.72f),
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Medium
@@ -1875,7 +1905,7 @@ fun LiveTvScreen(
                                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 112.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                itemsIndexed(events, key = { idx, ev -> "allmatch-$idx-${ev.id}" }) { idx, ev ->
+                                itemsIndexed(displayedEvents, key = { idx, ev -> "allmatch-$idx-${ev.id}" }) { idx, ev ->
                                     Box(modifier = Modifier.liveStaggerEntrance(idx)) {
                                         LiveEventMatchCard(
                                             event = ev,

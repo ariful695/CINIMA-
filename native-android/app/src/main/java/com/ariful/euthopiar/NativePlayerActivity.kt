@@ -625,7 +625,7 @@ class NativePlayerActivity : AppCompatActivity() {
             val maxExtensions = when {
                 hasPlayedCurrentServer && anyBackupForRecovery -> 3
                 hasPlayedCurrentServer -> 5
-                respectUserSelection -> 3
+                respectUserSelection -> 2
                 else -> 2
             }
             if ((bufferedGrew || isNetworkActive) && bufferingExtensionCount < maxExtensions) {
@@ -644,12 +644,13 @@ class NativePlayerActivity : AppCompatActivity() {
                 if (performServerRemuxSeek(preserved, allowSeekRescue = true)) return@Runnable
             }
             val isLocalProxy = activeUrl.contains("127.0.0.1:", true)
-            if (isLive && hasBackup) {
+            val canFailoverOnTimeout = hasBackup || anyBackupForRecovery
+            if (isLive && canFailoverOnTimeout) {
                 com.ariful.euthopiar.engine.StreamAcceleratorEngine.recordPlaybackOutcome(activeUrl, success = false)
                 advanceToNextFallbackOrError("Live stream stalled · switching backup")
                 return@Runnable
             }
-            if (isLive && !hasBackup && inPlaceReconnectCount < 2) {
+            if (isLive && !canFailoverOnTimeout && inPlaceReconnectCount < 2) {
                 inPlaceReconnectCount++
                 uiFailoverMsg = "Reconnecting live stream…"
                 uiHandler.removeCallbacks(failoverDismissRunnable ?: Runnable {})
@@ -657,7 +658,7 @@ class NativePlayerActivity : AppCompatActivity() {
                 return@Runnable
             }
             // Silent switch: when a backup mirror exists, try at most 1 fast in-place reconnect before switching mirrors seamlessly
-            val maxInPlaceReconnects = if (hasBackup) 1 else 2
+            val maxInPlaceReconnects = if (canFailoverOnTimeout) 1 else 2
             if (!isLive && (hasPlayedCurrentServer || isLocalProxy) && inPlaceReconnectCount < maxInPlaceReconnects) {
                 inPlaceReconnectCount++
                 if (activeUrl.contains("remux=1", true) && preserved >= 1_500L && performServerRemuxSeek(preserved)) {
@@ -666,8 +667,8 @@ class NativePlayerActivity : AppCompatActivity() {
                 startPlaybackUrl(activeUrl)
                 return@Runnable
             }
-            if (!hasBackup && !proxyRelayAttempted && tryProxyRelayForCurrentServer("Buffering timed out")) return@Runnable
-            if (hasBackup) {
+            if (!canFailoverOnTimeout && !proxyRelayAttempted && tryProxyRelayForCurrentServer("Buffering timed out")) return@Runnable
+            if (canFailoverOnTimeout) {
                 com.ariful.euthopiar.engine.StreamAcceleratorEngine.recordPlaybackOutcome(activeUrl, success = false)
                 advanceToNextFallbackOrError("Switched to faster mirror")
             } else {
@@ -3201,19 +3202,12 @@ class NativePlayerActivity : AppCompatActivity() {
                         .frostedGlass(CircleShape, baseTint = PlayerGlassColors.GlassElevated, sheenTopAlpha = 0.12f, borderAlpha = 0.24f)
                         .padding(10.dp)
                 ) {
-                    if (animateLoader) {
-                        Material3ExpressiveLoader(
-                            size = 42.dp,
-                            color = Color.White,
-                            containerColor = Color.Transparent
-                        )
-                    } else {
-                        androidx.compose.material3.CircularProgressIndicator(
-                            modifier = Modifier.size(34.dp),
-                            color = Color.White,
-                            strokeWidth = 3.dp
-                        )
-                    }
+                    Material3ExpressiveLoader(
+                        size = 42.dp,
+                        color = Color.White,
+                        containerColor = Color.Transparent,
+                        animate = animateLoader
+                    )
                 }
             }
 
@@ -7178,13 +7172,14 @@ class NativePlayerActivity : AppCompatActivity() {
             return
         }
 
-        if (!isHardDeadHttp && !mimeSniffRetried && (isFormatError || isTransientIoOrHttp2)) {
+        val isHttpBlocked = httpCode in listOf(403, 454, 457, 461, 475) ||
+            Regex("(?:response\\s*code|http)\\s*:?\\s*(?:403|454|457|461|475)\\b", RegexOption.IGNORE_CASE)
+                .containsMatchIn(causeSummary)
+        if (!isHardDeadHttp && !isHttpBlocked && !mimeSniffRetried && (isFormatError || isTransientIoOrHttp2)) {
             mimeSniffRetried = true
             sniffMimeAndRetryCurrentServer(error)
             return
         }
-
-        val isHttpBlocked = httpCode in listOf(403, 454, 457, 461, 475)
         val curActiveForRetry = currentActiveUrl()
         val isLocalProxyRetry = curActiveForRetry.contains("127.0.0.1:", true)
         // If this provider was already playing smoothly mid-movie (or is our local proxy) and hit a transient drop, retry IN-PLACE first
@@ -7540,8 +7535,8 @@ class NativePlayerActivity : AppCompatActivity() {
         } else {
             candidates
         }
-        val probeTargets = orderedForProbe.take(10)
-        val probeTail = orderedForProbe.drop(10)
+        val probeTargets = orderedForProbe.take(16)
+        val probeTail = orderedForProbe.drop(16)
         val fastProbeClient = PlayerPlaybackNetworking.probeHttpClient.newBuilder()
             .connectTimeout(1_300, TimeUnit.MILLISECONDS)
             .readTimeout(1_500, TimeUnit.MILLISECONDS)
@@ -7611,8 +7606,14 @@ class NativePlayerActivity : AppCompatActivity() {
                                         val errCt = response.header("Content-Type").orEmpty().lowercase()
                                         val softOk = !errCt.contains("text/html") && response.code in listOf(405, 416, 501)
                                         reachable = softOk
-                                        val isPreSigned403 = response.code == 403 &&
-                                            PlayerPlaybackNetworking.isPreSignedStorageUrl(response.request.url)
+                                        val isPreSigned403 = response.code == 403 && (
+                                            PlayerPlaybackNetworking.isPreSignedStorageUrl(response.request.url) ||
+                                                errCt.contains("html") ||
+                                                errCt.contains("json") ||
+                                                errCt.contains("xml") ||
+                                                errCt.contains("text/plain") ||
+                                                cleanUrl.contains("workers.dev", true)
+                                            )
                                         if (!softOk && (isPreSigned403 || response.code in listOf(404, 410, 451))) {
                                             deadUrls.add(rawCandidateUrl)
                                         }

@@ -50,7 +50,6 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tv
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -93,6 +92,7 @@ import com.ariful.euthopiar.data.ServerPickerTarget
 import com.ariful.euthopiar.data.WatchProgressItem
 import com.ariful.euthopiar.player.StreamingPlaybackCacheManager
 import com.ariful.euthopiar.ui.components.EuthopiarMotionTokens
+import com.ariful.euthopiar.ui.components.Material3ExpressiveLoader
 import com.ariful.euthopiar.ui.components.PosterMediaCard
 import com.ariful.euthopiar.ui.components.ResilientTmdbImage
 import com.ariful.euthopiar.ui.components.ResilientUrlImage
@@ -1298,11 +1298,9 @@ fun MediaDetailsScreen(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.padding(horizontal = 24.dp)
                                     )
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(22.dp),
-                                        strokeWidth = 2.dp,
-                                        color = Color.White.copy(alpha = 0.78f),
-                                        trackColor = Color.White.copy(alpha = 0.14f)
+                                    Material3ExpressiveLoader(
+                                        size = 24.dp,
+                                        color = Color.White.copy(alpha = 0.85f)
                                     )
                                 }
                             },
@@ -1335,11 +1333,9 @@ fun MediaDetailsScreen(
                                 modifier = Modifier.padding(horizontal = 24.dp)
                             )
                             if (isLoadingDetails && splashPhase == "HOLD") {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(22.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Color.White.copy(alpha = 0.78f),
-                                    trackColor = Color.White.copy(alpha = 0.14f)
+                                Material3ExpressiveLoader(
+                                    size = 24.dp,
+                                    color = Color.White.copy(alpha = 0.85f)
                                 )
                             }
                         }

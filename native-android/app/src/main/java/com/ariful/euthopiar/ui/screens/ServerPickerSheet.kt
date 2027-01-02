@@ -305,8 +305,8 @@ fun ServerPickerSheet(
                         val isFirst = !firstBatchPublished.get()
                         if (!isFirst) {
                             val sinceLast = System.currentTimeMillis() - lastFlushAt
-                            if (sinceLast < 140L) {
-                                delay(140L - sinceLast)
+                            if (sinceLast < 70L) {
+                                delay(70L - sinceLast)
                             }
                             while (sortFlushSignal.tryReceive().isSuccess) {
                                 // Coalesce rapid emissions into a single frame-smooth update
@@ -330,7 +330,7 @@ fun ServerPickerSheet(
                                 !it.url.startsWith("stremio-lazy://", true) &&
                                 it.isReachable == null &&
                                 probedOrInFlight.add(it.url.trim())
-                        }.take(16)
+                        }.take(24)
                         if (toProbeNow.isNotEmpty()) {
                             launch(Dispatchers.IO) {
                                 withContext(Dispatchers.Main) { isBenchmarking = true }
@@ -383,11 +383,11 @@ fun ServerPickerSheet(
                 !it.url.startsWith("stremio-lazy://", true) &&
                 it.isReachable == null &&
                 probedOrInFlight.add(it.url.trim())
-        }.take(32)
+        }.take(64)
         if (remainingUnprobed.isNotEmpty()) {
             isBenchmarking = true
             try {
-                remainingUnprobed.chunked(16).forEach { chunk ->
+                remainingUnprobed.chunked(24).forEach { chunk ->
                     val probed = benchmarkServerSources(chunk)
                     probed.forEach { p -> probedByUrl[p.url.trim()] = p }
                 }

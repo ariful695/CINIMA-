@@ -967,8 +967,8 @@ class AvoRepository(private val prefs: AppPreferences) {
         if (trackCooldown && !firstResult.cancelled && firstResult.statusCode == 0) {
             val streak = (sharedHostTimeoutStreak[hostLower] ?: 0) + 1
             sharedHostTimeoutStreak[hostLower] = streak
-            if (streak >= 3) {
-                sharedHostCooldownUntilMs[hostLower] = System.currentTimeMillis() + 12_000L
+            if (streak >= 5) {
+                sharedHostCooldownUntilMs[hostLower] = System.currentTimeMillis() + 8_000L
                 sharedHostTimeoutStreak[hostLower] = 0
             }
         }
@@ -2646,11 +2646,17 @@ class AvoRepository(private val prefs: AppPreferences) {
                     tok.length >= 2 && tok.lowercase() !in titleStopWords && !Regex("^\\d{3,4}p?$").matches(tok.lowercase())
                 }
         }
+        val titleHasReleaseMarkers = titleLine.isNotBlank() && releaseMarkerRegex.containsMatchIn(titleLine)
+        // Treat titleLine without filename/URL-filename as an actual movie/episode title ONLY when it has genuine release markers
+        // (e.g. "(2024)", "S01E02", "WEB-DL", "BluRay", "x265"), NOT when it is just a CDN/server display badge like "BingeBang Rive 2160p".
+        val hasNonQualityReleaseMarker = titleLine.isNotBlank() && Regex(
+            "(?:\\(\\s*(?:19\\d{2}|20\\d{2})\\s*\\)|\\bS0*\\d{1,2}\\s*E0*\\d{1,4}\\b|\\.(?:mkv|mp4|avi)\\b|\\b(?:web-?dl|webrip|bluray|bdrip|brrip|hdrip|hdcam|camrip|x264|x265|hevc)\\b)",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(titleLine)
         val candidateSource = when {
             filename.isNotBlank() -> filename
             urlExtractedFilename.isNotBlank() && hasRealTitleWords(urlExtractedFilename) -> urlExtractedFilename
-            titleLine.isNotBlank() && releaseMarkerRegex.containsMatchIn(titleLine) && hasRealTitleWords(titleLine) -> titleLine
-            titleLine.isNotBlank() && hasRealTitleWords(titleLine) -> titleLine
+            hasNonQualityReleaseMarker && hasRealTitleWords(titleLine) -> titleLine
             else -> ""
         }
 
@@ -2795,7 +2801,7 @@ class AvoRepository(private val prefs: AppPreferences) {
             if (urlExtractedFilename.isNotBlank() && hasRealTitleWords(urlExtractedFilename) && !matchesOrderedTitlePrefix(urlExtractedFilename)) {
                 return false
             }
-            if (candidateSource.isNotBlank() && (filename.isBlank() || candidateSource != titleLine || releaseMarkerRegex.containsMatchIn(titleLine)) && !matchesOrderedTitlePrefix(candidateSource)) {
+            if (candidateSource.isNotBlank() && (filename.isBlank() || candidateSource != titleLine || titleHasReleaseMarkers) && !matchesOrderedTitlePrefix(candidateSource)) {
                 return false
             }
             return true
@@ -2805,9 +2811,10 @@ class AvoRepository(private val prefs: AppPreferences) {
         if (!epTagRegex.containsMatchIn(target.item.title) && epTagRegex.containsMatchIn(combinedProbe)) {
             return false
         }
-        // Reject explicit release year mismatches (ignore resolution/bitrate strings like 1920p / 2000kbps; allow 3y gap for anime/dubbed repacks)
+        // Reject explicit release year mismatches ONLY on release title/filename (never raw CDN URL upload timestamps/paths)
+        val yearProbe = "$filename $urlExtractedFilename $titleLine".replace(Regex("[._]+"), " ")
         if (targetYearInt != null) {
-            val foundYears = yearRegex.findAll(combinedProbe).mapNotNull { it.groupValues[1].toIntOrNull() }.toList()
+            val foundYears = yearRegex.findAll(yearProbe).mapNotNull { it.groupValues[1].toIntOrNull() }.toList()
             val maxYearDiff = if (
                 isAnimeTarget ||
                 target.item.originalLanguage.lowercase() in setOf("hi", "te", "ta", "ml", "kn", "bn", "ja") ||
@@ -2818,13 +2825,12 @@ class AvoRepository(private val prefs: AppPreferences) {
                 return false
             }
         }
-        // Independently validate filename, decoded URL filename, and release-bearing titleLine; avoid rejecting clean provider-label titles
+        // Independently validate filename, decoded URL filename, and genuine release-bearing titleLine; never reject server display badges
         if (filename.isNotBlank() && !matchesOrderedTitlePrefix(filename)) return false
         if (urlExtractedFilename.isNotBlank() && hasRealTitleWords(urlExtractedFilename) && !matchesOrderedTitlePrefix(urlExtractedFilename)) {
             return false
         }
-        if (titleLine.isNotBlank() && hasRealTitleWords(titleLine) &&
-            (filename.isBlank() && urlExtractedFilename.isBlank() || releaseMarkerRegex.containsMatchIn(titleLine)) &&
+        if (titleLine.isNotBlank() && hasNonQualityReleaseMarker && hasRealTitleWords(titleLine) &&
             !matchesOrderedTitlePrefix(titleLine)
         ) {
             return false
@@ -3445,6 +3451,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                     }
 
                     if (rawUrl.isBlank() || !Regex("^https?://[a-z0-9.-]+", RegexOption.IGNORE_CASE).containsMatchIn(rawUrl)) continue
+                    if (Regex("reinstall required|support the project|quota exceeded|patreon\\.com|ko-fi\\.com", RegexOption.IGNORE_CASE).containsMatchIn("$name $title")) continue
 
                     // Skip HTML donation/landing pages, unplayable file-locker landing pages, dead Cloudflare-403 workers,
                     // and IP-locked Worker tokens (media.satella.online returns client_network_mismatch in zero-backend mode).
@@ -4044,7 +4051,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 val customNuvio = prefs.getCustomProviders().filter { it.kind == ProviderKind.NUVIO }
                 val enabledNuvio = (DefaultProviders.NUVIO_REPOS + customNuvio).filter { !disabledIds.contains(it.id) }
                 val engine = nuvioEngine()
-                enabledNuvio.take(6).forEach { repo ->
+                enabledNuvio.forEach { repo ->
                     launch { runCatching { engine.fetchManifest(repo.manifestUrl) } }
                 }
                 val resolvedImdb = imdbDef.await()
@@ -4094,8 +4101,8 @@ class AvoRepository(private val prefs: AppPreferences) {
         val cacheAgeMs = if (cacheEntry != null) System.currentTimeMillis() - cacheEntry.first else Long.MAX_VALUE
         if (cacheEntry != null && cacheEntry.second.sources.isNotEmpty() && cacheAgeMs < RESOLVED_STREAMS_STALE_TTL_MS) {
             send(cacheEntry.second.copy(plavioCompleted = true))
-            val hasRichCache = cacheEntry.second.sources.size >= 24 && cacheEntry.second.plavioCompleted
-            if (hasRichCache && cacheAgeMs < RESOLVED_STREAMS_FRESH_TTL_MS) {
+            val hasFullScanCache = cacheEntry.second.plavioCompleted && cacheAgeMs < 3L * 60_000L
+            if (hasFullScanCache) {
                 return@channelFlow
             }
         }
@@ -4152,9 +4159,6 @@ class AvoRepository(private val prefs: AppPreferences) {
                     }
                 }
             }
-        val priorityBatchSize = if (isAnimeMedia) 10 else 7
-        val hindiPriorityUrls = allNuvio.take(priorityBatchSize).map { it.manifestUrl }
-        val generalUrls = allNuvio.drop(priorityBatchSize).map { it.manifestUrl }
         val allNuvioUrls = allNuvio.map { it.manifestUrl }
 
         val claimedNuvioScripts = ConcurrentHashMap.newKeySet<String>()
@@ -4396,66 +4400,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // Inbuilt on-device QuickJS Nuvio Waves (zero backend)
-            val instantDone = CompletableDeferred<Unit>()
-            val fastDone = CompletableDeferred<Unit>()
-            val quickNuvioImdbDeferred = async {
-                item.imdbId?.takeIf { it.startsWith("tt", true) }
-                    ?: sharedImdbCache[targetAltTitlesKey]
-                    ?: withTimeoutOrNull(1_400L) { imdbJob.await() }.orEmpty()
-            }
-            val quickNuvioKitsuDeferred = async {
-                if (isAnimeMedia) {
-                    sharedKitsuCache[targetAltTitlesKey]
-                        ?: withTimeoutOrNull(950L) { kitsuJob?.await() }.orEmpty()
-                } else {
-                    ""
-                }
-            }
-
-            // Wave 0B: Instant-Lane inbuilt QuickJS Nuvio scrapers across ALL repos (fires at t=0ms without waiting for slow external IMDb lookups)
+            // Unified On-Device QuickJS Nuvio Pass: run ALL enabled scrapers from ALL enabled repos concurrently (no Wave 0/1/2 gating)
             if (allNuvioUrls.isNotEmpty()) {
-                launch {
-                    try {
-                        val nuvioImdbImmediate = item.imdbId?.takeIf { it.startsWith("tt", true) }
-                            ?: sharedImdbCache[targetAltTitlesKey].orEmpty()
-                        val nuvioKitsuImmediate = if (isAnimeMedia) sharedKitsuCache[targetAltTitlesKey].orEmpty() else ""
-                        val nuvioAlts = sharedAnimeAltTitlesCache[targetAltTitlesKey].orEmpty()
-                        localNuvioEngine.resolveStreams(
-                            manifestUrls = allNuvioUrls,
-                            tmdbId = item.id,
-                            mediaType = item.mediaType.value,
-                            title = item.title,
-                            season = season,
-                            episode = episode,
-                            isAnime = isAnimeMedia,
-                            lane = "instant",
-                            disabledIds = disabledIds,
-                            claimedScriptKeys = claimedNuvioScripts,
-                            year = year,
-                            imdbId = nuvioImdbImmediate,
-                            originalLanguage = item.originalLanguage,
-                            altTitles = nuvioAlts,
-                            kitsuId = nuvioKitsuImmediate,
-                            onBatch = { batch ->
-                                if (batch.sources.isNotEmpty() || batch.subtitles.isNotEmpty()) {
-                                    emitBatch(batch.sources, batch.subtitles, forceEmit = true)
-                                }
-                            }
-                        )
-                    } catch (c: kotlinx.coroutines.CancellationException) {
-                        throw c
-                    } catch (_: Throwable) {
-                    } finally {
-                        instantDone.complete(Unit)
-                    }
-                }
-            } else {
-                instantDone.complete(Unit)
-            }
-
-            // Wave 1A: Fast-Lane inbuilt QuickJS Nuvio (priority Hindi/Anime/Euthopiar repos) starts immediately in parallel at t=0ms
-            if (hindiPriorityUrls.isNotEmpty()) {
                 launch {
                     try {
                         val nuvioImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
@@ -4467,87 +4413,6 @@ class AvoRepository(private val prefs: AppPreferences) {
                         } else ""
                         val nuvioAlts = sharedAnimeAltTitlesCache[targetAltTitlesKey].orEmpty()
                         localNuvioEngine.resolveStreams(
-                            manifestUrls = hindiPriorityUrls,
-                            tmdbId = item.id,
-                            mediaType = item.mediaType.value,
-                            title = item.title,
-                            season = season,
-                            episode = episode,
-                            isAnime = isAnimeMedia,
-                            lane = "fast",
-                            disabledIds = disabledIds,
-                            claimedScriptKeys = claimedNuvioScripts,
-                            year = year,
-                            imdbId = nuvioImdb,
-                            originalLanguage = item.originalLanguage,
-                            altTitles = nuvioAlts,
-                            kitsuId = nuvioKitsu,
-                            onBatch = { batch ->
-                                if (batch.sources.isNotEmpty() || batch.subtitles.isNotEmpty()) {
-                                    emitBatch(batch.sources, batch.subtitles, forceEmit = true)
-                                }
-                            }
-                        )
-                    } catch (c: kotlinx.coroutines.CancellationException) {
-                        throw c
-                    } catch (_: Throwable) {
-                    } finally {
-                        fastDone.complete(Unit)
-                    }
-                }
-            } else {
-                fastDone.complete(Unit)
-            }
-
-            // Wave 1B: Remaining Fast-Lane inbuilt QuickJS Nuvio repos starts immediately in parallel at t=0ms
-            if (generalUrls.isNotEmpty()) {
-                launch {
-                    try {
-                        val nuvioImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
-                            ?: sharedImdbCache[targetAltTitlesKey]
-                            ?: withTimeoutOrNull(600L) { imdbJob.await() }.orEmpty()
-                        val nuvioKitsu = if (isAnimeMedia) {
-                            sharedKitsuCache[targetAltTitlesKey]
-                                ?: withTimeoutOrNull(400L) { kitsuJob?.await() }.orEmpty()
-                        } else ""
-                        val nuvioAlts = sharedAnimeAltTitlesCache[targetAltTitlesKey].orEmpty()
-                        localNuvioEngine.resolveStreams(
-                            manifestUrls = generalUrls,
-                            tmdbId = item.id,
-                            mediaType = item.mediaType.value,
-                            title = item.title,
-                            season = season,
-                            episode = episode,
-                            isAnime = isAnimeMedia,
-                            lane = "fast",
-                            disabledIds = disabledIds,
-                            claimedScriptKeys = claimedNuvioScripts,
-                            year = year,
-                            imdbId = nuvioImdb,
-                            originalLanguage = item.originalLanguage,
-                            altTitles = nuvioAlts,
-                            kitsuId = nuvioKitsu,
-                            onBatch = { batch ->
-                                if (batch.sources.isNotEmpty() || batch.subtitles.isNotEmpty()) {
-                                    emitBatch(batch.sources, batch.subtitles, forceEmit = true)
-                                }
-                            }
-                        )
-                    } catch (c: kotlinx.coroutines.CancellationException) {
-                        throw c
-                    } catch (_: Throwable) {
-                    }
-                }
-            }
-
-            // Wave 2: Deep / Multi-hop inbuilt QuickJS Nuvio scrapers start concurrently with Wave 0/1 (no artificial 1.5s gate)
-            if (allNuvioUrls.isNotEmpty()) {
-                launch {
-                    try {
-                        val nuvioImdb = withTimeoutOrNull(1_000L) { imdbJob.await() } ?: quickNuvioImdbDeferred.await()
-                        val nuvioKitsu = (if (isAnimeMedia) withTimeoutOrNull(450L) { kitsuJob?.await() } else null) ?: quickNuvioKitsuDeferred.await()
-                        val nuvioAlts = sharedAnimeAltTitlesCache[targetAltTitlesKey].orEmpty()
-                        localNuvioEngine.resolveStreams(
                             manifestUrls = allNuvioUrls,
                             tmdbId = item.id,
                             mediaType = item.mediaType.value,
@@ -4555,7 +4420,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                             season = season,
                             episode = episode,
                             isAnime = isAnimeMedia,
-                            lane = "deep",
+                            lane = "all",
                             disabledIds = disabledIds,
                             claimedScriptKeys = claimedNuvioScripts,
                             year = year,
@@ -4563,9 +4428,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                             originalLanguage = item.originalLanguage,
                             altTitles = nuvioAlts,
                             kitsuId = nuvioKitsu,
+                            ignoreQuarantine = forceRefresh,
                             onBatch = { batch ->
                                 if (batch.sources.isNotEmpty() || batch.subtitles.isNotEmpty()) {
-                                    emitBatch(batch.sources, batch.subtitles)
+                                    emitBatch(batch.sources, batch.subtitles, forceEmit = true)
                                 }
                             }
                         )
@@ -4576,21 +4442,17 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
 
-            // Gate P2P waves slightly behind direct providers so fast direct links land first without stalling anime/fallback sources
+            // Release directWaveDone promptly once any direct stream lands
             launch {
-                val hasDirectStremio = directStremioAddons.isNotEmpty()
-                val hasInstantNuvio = hindiPriorityUrls.isNotEmpty()
-                if (!hasDirectStremio && !hasInstantNuvio) {
+                val hasDirect = directStremioAddons.isNotEmpty() || allNuvioUrls.isNotEmpty()
+                if (!hasDirect) {
                     directWaveDone.complete(Unit)
                     return@launch
                 }
                 val startWaitMs = System.currentTimeMillis()
-                while (!directSourceArrived.isCompleted && (System.currentTimeMillis() - startWaitMs) < 320L) {
-                    if (plavioCompleted.get() && instantDone.isCompleted) break
-                    kotlinx.coroutines.delay(30L)
-                }
-                if (directSourceArrived.isCompleted) {
-                    kotlinx.coroutines.delay(20L)
+                while (!directSourceArrived.isCompleted && (System.currentTimeMillis() - startWaitMs) < 300L) {
+                    if (plavioCompleted.get()) break
+                    kotlinx.coroutines.delay(25L)
                 }
                 directWaveDone.complete(Unit)
             }
@@ -4608,7 +4470,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
             }
         }
-        // Automatic unquarantined recovery pass when primary waves produced zero playable streams
+        // Automatic unquarantined recovery pass when primary scan produced zero playable streams
         val isEmptyAfterPrimary = mutex.withLock { accumulatedSources.isEmpty() }
         if (isEmptyAfterPrimary) {
             sharedHostCooldownUntilMs.clear()
@@ -4633,7 +4495,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                         kitsuId = recoveryKitsu.ifBlank { null }
                     )
                     launch {
-                        directStremioAddons.take(4).map { addon ->
+                        directStremioAddons.map { addon ->
                             async {
                                 try {
                                     val list = queryStremioAddon(
@@ -4666,7 +4528,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 season = season,
                                 episode = episode,
                                 isAnime = isAnimeMedia,
-                                lane = "instant",
+                                lane = "all",
                                 disabledIds = disabledIds,
                                 claimedScriptKeys = null,
                                 year = year,
@@ -4681,32 +4543,6 @@ class AvoRepository(private val prefs: AppPreferences) {
                                     }
                                 }
                             )
-                            val stillEmpty = mutex.withLock { accumulatedSources.isEmpty() }
-                            if (stillEmpty && hindiPriorityUrls.isNotEmpty()) {
-                                localNuvioEngine.resolveStreams(
-                                    manifestUrls = hindiPriorityUrls,
-                                    tmdbId = item.id,
-                                    mediaType = item.mediaType.value,
-                                    title = item.title,
-                                    season = season,
-                                    episode = episode,
-                                    isAnime = isAnimeMedia,
-                                    lane = "fast",
-                                    disabledIds = disabledIds,
-                                    claimedScriptKeys = null,
-                                    year = year,
-                                    imdbId = recoveryImdb,
-                                    originalLanguage = item.originalLanguage,
-                                    altTitles = recoveryAlts,
-                                    kitsuId = recoveryKitsu,
-                                    ignoreQuarantine = true,
-                                    onBatch = { batch ->
-                                        if (batch.sources.isNotEmpty() || batch.subtitles.isNotEmpty()) {
-                                            emitBatch(batch.sources, batch.subtitles, forceEmit = true)
-                                        }
-                                    }
-                                )
-                            }
                         } catch (c: kotlinx.coroutines.CancellationException) {
                             throw c
                         } catch (_: Throwable) {
@@ -4828,6 +4664,25 @@ class AvoRepository(private val prefs: AppPreferences) {
     private fun parseIsoUtcMs(iso: String?): Long? {
         val clean = iso?.trim().orEmpty()
         if (clean.isBlank()) return null
+        val istPatterns = listOf(
+            "hh:mm:ss a dd-MM-yyyy",
+            "hh:mm a dd-MM-yyyy",
+            "hh:mm:ss a yyyy-MM-dd",
+            "hh:mm a yyyy-MM-dd",
+            "dd-MM-yyyy hh:mm:ss a",
+            "dd-MM-yyyy HH:mm:ss",
+            "dd-MM-yyyy HH:mm"
+        )
+        for (p in istPatterns) {
+            try {
+                val sdf = SimpleDateFormat(p, Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("Asia/Kolkata")
+                }
+                val parsed = sdf.parse(clean)
+                if (parsed != null) return parsed.time
+            } catch (_: Exception) {
+            }
+        }
         val offsetPatterns = listOf(
             "yyyy/MM/dd HH:mm:ss Z",
             "yyyy-MM-dd HH:mm:ss Z",
@@ -5012,9 +4867,12 @@ class AvoRepository(private val prefs: AppPreferences) {
         if (u.isBlank()) return true
         if (u.startsWith("stremio-lazy://", ignoreCase = true)) return false
         val low = u.lowercase()
+        if (low.startsWith("<!doctype") || low.startsWith("<html") || low.startsWith("<script") || low.startsWith("<body")) return true
         if (!low.startsWith("http://") && !low.startsWith("https://")) return true
         if (isExpiredLiveTokenUrl(u)) return true
         if (low.contains("youtube.com/") || low.contains("youtu.be/")) return true
+        if (low.contains("t.me/") || low.contains("telegram.me/")) return true
+        if (low.contains("tv.noobon.top/crichd")) return true
         if (low.contains("video.twimg.com/amplify_video/2068980653379764224")) return true
         if (low.contains("tiger-hub.vercel.app")) return true
         if (low.endsWith("/no-link") || low.contains("no-link.m3u8")) return true
@@ -5341,9 +5199,9 @@ class AvoRepository(private val prefs: AppPreferences) {
                     }
                 }
 
-                // Skip broken CricFy blank-name placeholder entries that have no inline streams (dead upstream scrapers)
-                if (rawMetaName.isBlank() && variants.isEmpty()) continue
-                val name = if (rawMetaName.isBlank()) "Live Channel" else cleanedName.replace(Regex("^[☰━═┃|\\s]+"), "").trim()
+                // Skip broken CricFy blank-name / HTML CricHD placeholder entries
+                if (rawMetaName.isBlank() || decodeCricfyMetaParts(id)?.first?.contains("tv.noobon.top/crichd", ignoreCase = true) == true) continue
+                val name = cleanedName.replace(Regex("^[☰━═┃|\\s]+"), "").trim()
                 if (name.length < 2 && variants.isEmpty()) continue
                 val detectedLanguage = detectLiveFeedLanguage(
                     streamLangHints.joinToString(" "),
@@ -5847,10 +5705,15 @@ class AvoRepository(private val prefs: AppPreferences) {
                         matchChannels.isNotEmpty() -> "live"
                         else -> "upcoming"
                     }
+                    val effectiveDerivedStatus = if (derivedStatus == "live" && matchChannels.isEmpty()) {
+                        if (fcStartMs > nowMs) "upcoming" else "recent"
+                    } else derivedStatus
+                    // Never emit ended/recent matches that fail when clicked
+                    if (effectiveDerivedStatus == "recent") continue
                     val effectiveStartMs = when {
                         fcStartMs > 0L -> fcStartMs
-                        derivedStatus == "live" -> nowMs - 30 * 60_000L
-                        derivedStatus == "upcoming" -> nowMs + 60 * 60_000L
+                        effectiveDerivedStatus == "live" -> nowMs - 30 * 60_000L
+                        effectiveDerivedStatus == "upcoming" -> nowMs + 60 * 60_000L
                         else -> 0L
                     }
                     val dedupKey = if (team1.isNotBlank() && team2.isNotBlank()) {
@@ -5861,10 +5724,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                     val existingIdx = eventIndexByKey[dedupKey]
                     if (existingIdx != null) {
                         val existing = eventsOut[existingIdx]
-                        if (existing.status != "recent" && derivedStatus != "recent" && matchChannels.isNotEmpty()) {
+                        if (existing.status != "recent" && matchChannels.isNotEmpty()) {
                             val mergedChannels = (existing.channels + matchChannels)
                                 .distinctBy { it.streamUrl.trim().substringBefore('|').lowercase() }
-                            val upgradedLive = existing.isLive || derivedStatus == "live"
+                            val upgradedLive = existing.isLive || effectiveDerivedStatus == "live"
                             val (mergedFlagA, mergedFlagB) = normalizeDistinctTeamFlags(
                                 flagA = existing.teamAFlag ?: flag1,
                                 flagB = existing.teamBFlag ?: flag2,
@@ -5883,7 +5746,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 hasDedicatedStream = mergedChannels.isNotEmpty()
                             )
                         }
-                    } else if (derivedStatus != "recent" || fcEndMs != null || isExplicitlyEnded) {
+                    } else {
                         eventIndexByKey[dedupKey] = eventsOut.size
                         eventsOut.add(
                             LiveEventItem(
@@ -5895,21 +5758,17 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 teamB = team2,
                                 teamAFlag = flag1,
                                 teamBFlag = flag2,
-                                statusText = when (derivedStatus) {
-                                    "live" -> "LIVE"
-                                    "recent" -> if (statusRaw.isNotBlank() && statusRaw != "LIVE") statusRaw else "ENDED"
-                                    else -> "UPCOMING"
-                                },
-                                status = derivedStatus,
+                                statusText = if (effectiveDerivedStatus == "live") "LIVE" else "UPCOMING",
+                                status = effectiveDerivedStatus,
                                 matchType = cat.uppercase().takeIf { it.length <= 16 } ?: "CRICKET",
                                 startTimeMs = effectiveStartMs,
                                 endTimeMs = fcEndMs,
-                                channelId = if (derivedStatus != "recent") matchChannels.firstOrNull()?.id else null,
-                                streamUrl = if (derivedStatus != "recent") matchChannels.firstOrNull()?.streamUrl else null,
+                                channelId = matchChannels.firstOrNull()?.id,
+                                streamUrl = matchChannels.firstOrNull()?.streamUrl,
                                 league = eventName.ifBlank { "FanCode" },
-                                isLive = derivedStatus == "live",
-                                channels = if (derivedStatus != "recent") matchChannels else emptyList(),
-                                hasDedicatedStream = derivedStatus != "recent" && matchChannels.isNotEmpty()
+                                isLive = effectiveDerivedStatus == "live",
+                                channels = matchChannels,
+                                hasDedicatedStream = matchChannels.isNotEmpty()
                             )
                         )
                     }
@@ -6012,13 +5871,30 @@ class AvoRepository(private val prefs: AppPreferences) {
         }
 
         val sem = Semaphore(10)
-        val allChannels = orderedGenres.map { genre ->
-            async {
-                sem.withPermit {
-                    fetchCricfyGenre(genre)
+        val cricfyJob = async {
+            orderedGenres.map { genre ->
+                async {
+                    sem.withPermit {
+                        fetchCricfyGenre(genre)
+                    }
                 }
-            }
-        }.awaitAll().flatten()
+            }.awaitAll().flatten()
+        }
+        val playFyDirectJob = async {
+            runCatching {
+                val cats = fetchPlayFyDirectCategories()
+                val pSem = Semaphore(8)
+                cats.take(18).map { cat ->
+                    async {
+                        pSem.withPermit { fetchPlayFyDirectCategoryChannels(cat) }
+                    }
+                }.awaitAll().flatten()
+            }.getOrDefault(emptyList())
+        }
+        val fanCodeJob = async {
+            runCatching { fetchFanCodeBundle(nowMs).first }.getOrDefault(emptyList())
+        }
+        val allChannels = cricfyJob.await() + playFyDirectJob.await() + fanCodeJob.await()
 
         // Group same-name + same-group CricFy mirrors so backup stream feeds preserve headers, format, ClearKey DRM, and lazy fallbacks
         val grouped = allChannels
@@ -6402,22 +6278,21 @@ class AvoRepository(private val prefs: AppPreferences) {
         forceRefresh: Boolean = false
     ): List<LiveEventItem> = coroutineScope {
         val nowMs = System.currentTimeMillis()
-        val cricfyDeferred = async {
-            if (!forceRefresh && !cachedMergedLiveEvents.isNullOrEmpty() && channels.isEmpty()) {
-                cachedMergedLiveEvents.orEmpty()
-            } else {
-                fetchCricFyLiveEventsFallback(nowMs)
-            }
+        val playFyDeferred = async {
+            runCatching { fetchPlayFyBaseEvents(nowMs) }.getOrDefault(emptyList())
         }
-        // Always include FanCode direct HLS/DAI feeds as backup mirrors so CricFy 403/offline matches auto-failover
+        val cricfyDeferred = async {
+            runCatching { fetchCricFyLiveEventsFallback(nowMs) }.getOrDefault(emptyList())
+        }
         val fanCodeDeferred = async {
             runCatching { fetchFanCodeBundle(nowMs) }.getOrNull()
                 ?: (emptyList<LiveChannel>() to emptyList<LiveEventItem>())
         }
+        val playFyEvents = playFyDeferred.await()
         val cricfyBaseEvents = cricfyDeferred.await()
         val (fanCodeChannels, fanCodeEvents) = fanCodeDeferred.await()
         mergeLiveEventsWithChannels(
-            playfyEvents = cricfyBaseEvents + fanCodeEvents,
+            playfyEvents = playFyEvents + fanCodeEvents + cricfyBaseEvents,
             channels = channels + fanCodeChannels,
             nowMs = nowMs
         )
@@ -6425,7 +6300,7 @@ class AvoRepository(private val prefs: AppPreferences) {
 
     private suspend fun fetchCricFyLiveEventsFallback(nowMs: Long): List<LiveEventItem> = coroutineScope {
         val cricfyBase = "https://cricfy-stremio-addon.vercel.app"
-        val genres = listOf("FANCODE IND", "SONYLIV", "ICC TV", "PRIME LIVE", "TAPMAD LIVE", "SKY SPORTS", "FREE SPORTS", "CRICHD", "SONY BD", "JIOHOTSTAR", "TOFFEE BD")
+        val genres = listOf("FANCODE IND", "SONYLIV", "ICC TV", "PRIME LIVE", "TAPMAD LIVE", "SKY SPORTS", "FREE SPORTS", "SONY BD", "JIOHOTSTAR", "TOFFEE BD")
         genres.map { genre ->
             async {
                 val enc = encode(genre).replace("+", "%20")
@@ -6437,13 +6312,16 @@ class AvoRepository(private val prefs: AppPreferences) {
                     parsedChannels.take(15).mapNotNull { ch ->
                         val cleanTitle = ch.name.trim()
                         if (cleanTitle.length < 3 || isHighlightOrPromo(cleanTitle)) return@mapNotNull null
+                        if (LIVE_ENDED_STATUS_REGEX.containsMatchIn(cleanTitle)) return@mapNotNull null
                         val teamPair = extractTeamPair(cleanTitle)
                         val tA = teamPair?.first.orEmpty()
                         val tB = teamPair?.second.orEmpty()
+                        if (tA.isBlank() || tB.isBlank()) return@mapNotNull null
+                        val cat = detectSportCategory("$cleanTitle $genre")
                         LiveEventItem(
                             id = "cricfy-ev-${genre.lowercase().replace(" ", "-")}-${ch.id.hashCode()}",
                             title = cleanTitle,
-                            category = detectSportCategory("$cleanTitle $genre"),
+                            category = cat,
                             imageUrl = ch.logo,
                             teamA = tA,
                             teamB = tB,
@@ -6610,6 +6488,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                         nowMs = nowMs
                     )
 
+                    if (derivedStatus == "recent") continue
                     if (!hasActiveStreams && inlineChannels.isEmpty() && derivedStatus == "live") {
                         continue
                     }
@@ -6846,7 +6725,9 @@ class AvoRepository(private val prefs: AppPreferences) {
             }
         }
 
-        val sorted = mergedEvents.sortedWith(
+        // Never expose already-ended matches in the Live TV UI (prevents dead playback errors on finished matches)
+        val activeOnly = mergedEvents.filter { it.status != "recent" }
+        val sorted = activeOnly.sortedWith(
             compareBy<LiveEventItem>(
                 {
                     when (it.status) {
@@ -7042,8 +6923,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                     else -> 3
                 }
             }
+        } else if (metaId.startsWith("event:", ignoreCase = true)) {
+            val eventId = metaId.removePrefix("event:").trim()
+            return@coroutineScope fetchPlayFyDirectEventStreams(eventId)
         } else {
-            // Legacy non-CricFy PlayFy event IDs are no longer used; only CricFy stremio-lazy:// streams are resolved.
             return@coroutineScope emptyList()
         }
     }
@@ -7579,6 +7462,8 @@ class AvoRepository(private val prefs: AppPreferences) {
                         hasPlayableStreams = streams.isNotEmpty(),
                         nowMs = nowMs
                     )
+                    if (derivedStatus == "recent") return@withPermit null
+                    if (derivedStatus == "live" && streams.isEmpty()) return@withPermit null
                     LiveEventItem(
                         id = "playfy-${ev.id}",
                         title = ev.title,
@@ -7588,11 +7473,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                         teamB = ev.teamB,
                         teamAFlag = ev.flagA,
                         teamBFlag = ev.flagB,
-                        statusText = when (derivedStatus) {
-                            "live" -> "LIVE"
-                            "recent" -> "ENDED"
-                            else -> "UPCOMING"
-                        },
+                        statusText = if (derivedStatus == "live") "LIVE" else "UPCOMING",
                         status = derivedStatus,
                         matchType = ev.cat.uppercase().takeIf { it.length <= 20 } ?: ev.cat,
                         startTimeMs = ev.startMs,
