@@ -717,10 +717,15 @@ class AvoRepository(private val prefs: AppPreferences) {
             RegexOption.IGNORE_CASE
         )
 
-        fun isLikelyAnimeTarget(genreIds: List<Int>, originalLanguage: String?, title: String): Boolean =
-            genreIds.contains(16) ||
-                originalLanguage.equals("ja", ignoreCase = true) ||
-                ANIME_TITLE_HINT_REGEX.containsMatchIn(title)
+        fun isLikelyAnimeTarget(genreIds: List<Int>, originalLanguage: String?, title: String): Boolean {
+            if (title.contains("Godzilla", ignoreCase = true) || title.contains("Gojira", ignoreCase = true)) {
+                if (!title.contains("Singular Point", ignoreCase = true) && !title.contains("Planet of the Monsters", ignoreCase = true)) {
+                    return false
+                }
+            }
+            return (genreIds.contains(16) && (originalLanguage.equals("ja", ignoreCase = true) || originalLanguage.equals("ko", ignoreCase = true) || originalLanguage.equals("zh", ignoreCase = true) || ANIME_TITLE_HINT_REGEX.containsMatchIn(title))) ||
+                (genreIds.isEmpty() && ANIME_TITLE_HINT_REGEX.containsMatchIn(title))
+        }
 
         private val disallowedForeignDubRegex = Regex(
             "(?<![a-z0-9])(german|deutsch|french|vostfr|truefrench|spanish|espa[nñ]ol|castellano|latino|italian|portuguese|pt-br|russian|ukrainian|turkish|arabic|indonesian|thai|tamil|telugu|malayalam|kannada|marathi|punjabi)(?![a-z0-9])",
@@ -755,7 +760,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 "id" -> Regex("(?<![a-z0-9])(indonesian|ind)(?![a-z0-9])", RegexOption.IGNORE_CASE)
                 "th" -> Regex("(?<![a-z0-9])(thai|tha)(?![a-z0-9])", RegexOption.IGNORE_CASE)
                 "ko" -> Regex("(?<![a-z0-9])(korean|kor)(?![a-z0-9])", RegexOption.IGNORE_CASE)
-                "ja" -> Regex("(?<![a-z0-9])(japanese|jpn|jap|sub|subbed|esub|esubs)(?![a-z0-9])|🇯🇵", RegexOption.IGNORE_CASE)
+                "ja" -> Regex("(?<![a-z0-9])(japanese|jpn|jap|sub|subbed|esub|esubs|org|original)(?![a-z0-9])|🇯🇵", RegexOption.IGNORE_CASE)
                 else -> null
             }
             if (origLangRegex != null && origLangRegex.containsMatchIn(combined)) {
@@ -2612,6 +2617,28 @@ class AvoRepository(private val prefs: AppPreferences) {
                     add("${parts.first()} ${parts.last()}")
                 }
             }
+            val lowT = target.item.title.lowercase(Locale.US)
+            if (lowT.contains("godzilla") || lowT.contains("gojira")) {
+                add("Godzilla")
+                add("Gojira")
+                add("Godzilla -1.0")
+                add("Gojira -1.0")
+                add("Godzilla Minus One")
+                add("Gojira Minus One")
+                add("Godzilla Minus Zero")
+                add("Gojira Minus Zero")
+                add("-1.0")
+            }
+            if (lowT.contains("minus one") || lowT.contains("minus zero") || lowT.contains("-1.0")) {
+                add("Minus One")
+                add("Minus Zero")
+                add("-1.0")
+            }
+            if (lowT.contains("doraemon") || lowT.contains("doremon") || lowT.contains("nobita")) {
+                add("Doraemon")
+                add("Doremon")
+                add("Nobita")
+            }
             addAll(cachedAlts)
             addAll(altTitles)
         }.distinct()
@@ -2671,6 +2698,19 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         fun matchesOrderedTitlePrefix(sourceText: String): Boolean {
             if (sourceText.isBlank() || candidateTokenSets.isEmpty()) return true
+            val lowSourceText = sourceText.lowercase(Locale.US)
+            val lowTargetTitle = target.item.title.lowercase(Locale.US)
+            if ((lowSourceText.contains("godzilla") || lowSourceText.contains("gojira")) &&
+                (lowTargetTitle.contains("godzilla") || lowTargetTitle.contains("gojira"))
+            ) {
+                if (lowTargetTitle.contains("minus") || lowTargetTitle.contains("-1.0") || lowTargetTitle.contains("1.0") || lowTargetTitle.contains("zero")) {
+                    if (lowSourceText.contains("minus") || lowSourceText.contains("-1.0") || lowSourceText.contains("1.0") || lowSourceText.contains("zero") || lowSourceText.contains("2023")) {
+                        return true
+                    }
+                } else {
+                    return true
+                }
+            }
             val cleanedCand = normalizeAcronyms(sourceText)
                 .replace(Regex("\\[[^\\]]*]"), " ")
                 .replace(Regex("[._-]+"), " ")
@@ -4404,10 +4444,10 @@ class AvoRepository(private val prefs: AppPreferences) {
                             val imdbD = async {
                                 item.imdbId?.takeIf { it.startsWith("tt", true) }
                                     ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
-                                    ?: withTimeoutOrNull(250L) { imdbJob.await() }
+                                    ?: withTimeoutOrNull(2_200L) { imdbJob.await() }
                             }
                             val kitsuD = async {
-                                if (isAnimeMedia) withTimeoutOrNull(200L) { kitsuJob?.await() } else null
+                                if (isAnimeMedia) withTimeoutOrNull(850L) { kitsuJob?.await() } else null
                             }
                             imdbD.await() to kitsuD.await()
                         }
@@ -4440,7 +4480,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                                 val imdbD = async {
                                     item.imdbId?.takeIf { it.startsWith("tt", true) }
                                         ?: sharedImdbCache["${item.mediaType.value}:${item.id}"]
-                                        ?: withTimeoutOrNull(1_200L) { imdbJob.await() }
+                                        ?: withTimeoutOrNull(2_200L) { imdbJob.await() }
                                 }
                                 val kitsuD = async {
                                     if (isAnimeMedia) withTimeoutOrNull(850L) { kitsuJob?.await() } else null
@@ -4505,12 +4545,36 @@ class AvoRepository(private val prefs: AppPreferences) {
                     try {
                         val nuvioImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
                             ?: sharedImdbCache[targetAltTitlesKey]
-                            ?: withTimeoutOrNull(450L) { imdbJob.await() }.orEmpty()
+                            ?: withTimeoutOrNull(2_200L) { imdbJob.await() }.orEmpty()
                         val nuvioKitsu = if (isAnimeMedia) {
                             sharedKitsuCache[targetAltTitlesKey]
-                                ?: withTimeoutOrNull(350L) { kitsuJob?.await() }.orEmpty()
+                                ?: withTimeoutOrNull(650L) { kitsuJob?.await() }.orEmpty()
                         } else ""
-                        val nuvioAlts = sharedAnimeAltTitlesCache[targetAltTitlesKey].orEmpty()
+                        val nuvioAlts = buildList {
+                            addAll(sharedAnimeAltTitlesCache[targetAltTitlesKey].orEmpty())
+                            val lowT = item.title.lowercase(Locale.US)
+                            if (lowT.contains("godzilla") || lowT.contains("gojira")) {
+                                add("Godzilla")
+                                add("Gojira")
+                                add("Godzilla -1.0")
+                                add("Gojira -1.0")
+                                add("Godzilla Minus One")
+                                add("Gojira Minus One")
+                                add("Godzilla Minus Zero")
+                                add("Gojira Minus Zero")
+                                add("-1.0")
+                            }
+                            if (lowT.contains("minus one") || lowT.contains("minus zero") || lowT.contains("-1.0")) {
+                                add("Minus One")
+                                add("Minus Zero")
+                                add("-1.0")
+                            }
+                            if (lowT.contains("doraemon") || lowT.contains("doremon") || lowT.contains("nobita")) {
+                                add("Doraemon")
+                                add("Doremon")
+                                add("Nobita")
+                            }
+                        }.distinct()
                         localNuvioEngine.resolveStreams(
                             manifestUrls = allNuvioUrls,
                             tmdbId = item.id,

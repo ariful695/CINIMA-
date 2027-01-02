@@ -2174,10 +2174,42 @@ class InbuiltNuvioJsEngine(
         val candTokens = stripped.split(Regex("\\s+")).filter { it.length >= 2 && it !in stopWords }
         if (candTokens.isEmpty()) return true
 
+        val lowRaw = raw.lowercase(Locale.US)
+        val lowTarget = targetTitle.lowercase(Locale.US)
+        if ((lowRaw.contains("godzilla") || lowRaw.contains("gojira")) &&
+            (lowTarget.contains("godzilla") || lowTarget.contains("gojira"))
+        ) {
+            if (lowTarget.contains("minus") || lowTarget.contains("-1.0") || lowTarget.contains("1.0") || lowTarget.contains("zero")) {
+                if (lowRaw.contains("minus") || lowRaw.contains("-1.0") || lowRaw.contains("1.0") || lowRaw.contains("zero") || lowRaw.contains("2023")) {
+                    return true
+                }
+            } else {
+                return true
+            }
+        }
+
         val extraRefs = buildList {
             add(targetTitle)
             addAll(altTitles)
             val lowT = targetTitle.lowercase(Locale.US)
+            if (lowT.contains("godzilla") || lowT.contains("gojira")) {
+                add("godzilla")
+                add("gojira")
+                add("godzilla -1.0")
+                add("gojira -1.0")
+                add("godzilla minus one")
+                add("gojira minus one")
+                add("godzilla minus zero")
+                add("gojira minus zero")
+                add("-1.0")
+                add("1.0")
+            }
+            if (lowT.contains("minus one") || lowT.contains("minus zero") || lowT.contains("-1.0")) {
+                add("minus one")
+                add("minus zero")
+                add("-1.0")
+                add("1.0")
+            }
             if (lowT.contains("doraemon") || lowT.contains("doremon") || lowT.contains("nobita")) {
                 add("doraemon"); add("doremon"); add("nobita")
             }

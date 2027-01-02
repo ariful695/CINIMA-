@@ -139,94 +139,12 @@ import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
 
-private fun computeRubberOffset(raw: Float, maxLimit: Float = 135f): Float {
-    if (raw == 0f) return 0f
-    val sign = if (raw > 0f) 1f else -1f
-    return sign * minOf(maxLimit, abs(raw).pow(0.78f) * 1.15f)
-}
-
 /**
- * Matches web `usePageRubber.ts`: whole-page vertical overscroll rubber stretch
- * with overshoot spring snap-back (`dampingRatio = 0.52f, stiffness = 320f`).
+ * Zero-overhead page overscroll passthrough. Lets Android's native 120Hz hardware-accelerated
+ * stretch overscroll run smoothly without coroutine launches or nested-scroll frame drops.
  */
-@Composable
-fun Modifier.rubberPageOverscroll(): Modifier {
-    val scope = rememberCoroutineScope()
-    val rawOverscroll = remember { mutableFloatStateOf(0f) }
-    val visualOffset = remember { Animatable(0f) }
+fun Modifier.rubberPageOverscroll(): Modifier = this
 
-    val connection = remember {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                val raw = rawOverscroll.floatValue
-                if (raw != 0f && ((raw > 0f && available.y < 0f) || (raw < 0f && available.y > 0f))) {
-                    val delta = available.y
-                    val nextRaw = raw + delta
-                    val crossedZero = (raw > 0f && nextRaw <= 0f) || (raw < 0f && nextRaw >= 0f)
-                    val consumedY = if (crossedZero) -raw else delta
-                    rawOverscroll.floatValue = if (crossedZero) 0f else nextRaw
-                    scope.launch {
-                        visualOffset.snapTo(computeRubberOffset(rawOverscroll.floatValue))
-                    }
-                    return Offset(0f, consumedY)
-                }
-                return Offset.Zero
-            }
-
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource
-            ): Offset {
-                if (source == NestedScrollSource.UserInput && abs(available.y) > 0.4f) {
-                    rawOverscroll.floatValue += available.y * 0.55f
-                    scope.launch {
-                        visualOffset.snapTo(computeRubberOffset(rawOverscroll.floatValue))
-                    }
-                    return Offset(0f, available.y)
-                }
-                return Offset.Zero
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                if (rawOverscroll.floatValue != 0f || abs(visualOffset.value) > 0.5f) {
-                    rawOverscroll.floatValue = 0f
-                    scope.launch {
-                        visualOffset.animateTo(
-                            0f,
-                            animationSpec = spring(dampingRatio = 0.52f, stiffness = 320f)
-                        )
-                    }
-                }
-                return Velocity.Zero
-            }
-
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (rawOverscroll.floatValue != 0f || abs(visualOffset.value) > 0.5f) {
-                    rawOverscroll.floatValue = 0f
-                    scope.launch {
-                        visualOffset.animateTo(
-                            0f,
-                            animationSpec = spring(dampingRatio = 0.52f, stiffness = 320f)
-                        )
-                    }
-                }
-                return Velocity.Zero
-            }
-        }
-    }
-
-    return this
-        .nestedScroll(connection)
-        .graphicsLayer {
-            val v = visualOffset.value
-            translationY = v
-            if (abs(v) > 0.5f) {
-                transformOrigin = TransformOrigin(0.5f, if (v >= 0f) 0f else 1f)
-                scaleY = 1f + (abs(v) / 2600f).coerceAtMost(0.032f)
-            }
-        }
-}
 
 /**
  * Matches web `useLogoRubber.ts`: pullable elastic logo/title with volume-preserving

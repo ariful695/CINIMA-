@@ -1,25 +1,8 @@
 package com.ariful.euthopiar.ui.screens
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -590,7 +573,6 @@ fun ServerPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .animateContentSize(animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -617,11 +599,13 @@ fun ServerPickerSheet(
                         )
                     }
                     if (isFullScanning || isBenchmarking) {
-                        PulsingStatusDot(
-                            color = cyanAccent,
+                        Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(0.dp)
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(cyanAccent)
+                                .border(1.5.dp, Color(0xFF0E0D18), CircleShape)
                         )
                     }
                 }
@@ -662,51 +646,39 @@ fun ServerPickerSheet(
                                 )
                             }
                         }
-                        AnimatedContent(
-                            targetState = sources.size,
-                            transitionSpec = { (fadeIn(tween(180)) + slideInVertically { it / 2 }) togetherWith fadeOut(tween(120)) },
-                            label = "serverCountBadge"
-                        ) { count ->
-                            if (count > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(if (liveCount > 0) emeraldAccent.copy(alpha = 0.18f) else violetStart.copy(alpha = 0.22f))
-                                        .border(1.dp, if (liveCount > 0) emeraldAccent.copy(alpha = 0.45f) else violetEnd.copy(alpha = 0.45f), RoundedCornerShape(50))
-                                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = if (liveCount > 0) "$count · $liveCount live" else "$count ready",
-                                        color = if (liveCount > 0) Color(0xFF6EE7B7) else Color(0xFFD8B4FE),
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1
-                                    )
-                                }
+                        if (sources.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (liveCount > 0) emeraldAccent.copy(alpha = 0.18f) else violetStart.copy(alpha = 0.22f))
+                                    .border(1.dp, if (liveCount > 0) emeraldAccent.copy(alpha = 0.45f) else violetEnd.copy(alpha = 0.45f), RoundedCornerShape(50))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = if (liveCount > 0) "${sources.size} · $liveCount live" else "${sources.size} ready",
+                                    color = if (liveCount > 0) Color(0xFF6EE7B7) else Color(0xFFD8B4FE),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }
 
-                    AnimatedContent(
-                        targetState = Triple(isFastLoading, isFullScanning, isBenchmarking),
-                        transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(140)) },
-                        label = "headerSubtitle"
-                    ) { (fast, scanning, bench) ->
-                        val text = when {
-                            fast && sources.isEmpty() -> "Fast multi-provider scan (${scanSecondsLeft}s) · Hindi & 720p..."
-                            bench -> "Testing fastest ping (${scanSecondsLeft}s) · Tap any row to play"
-                            scanning -> "Balancing top providers (${scanSecondsLeft}s) · Tap to play"
-                            filteredSources.isEmpty() -> "Try Retry or clear active filters"
-                            else -> "Tap any server to start instant playback"
-                        }
-                        Text(
-                            text = text,
-                            color = subtleText,
-                            fontSize = 11.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    val headerSubText = when {
+                        isFastLoading && sources.isEmpty() -> "Fast multi-provider scan (${scanSecondsLeft}s) · Hindi & 720p..."
+                        isBenchmarking -> "Testing fastest ping (${scanSecondsLeft}s) · Tap any row to play"
+                        isFullScanning -> "Balancing top providers (${scanSecondsLeft}s) · Tap to play"
+                        filteredSources.isEmpty() -> "Try Retry or clear active filters"
+                        else -> "Tap any server to start instant playback"
                     }
+                    Text(
+                        text = headerSubText,
+                        color = subtleText,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 Row(
@@ -754,21 +726,8 @@ fun ServerPickerSheet(
                 }
             }
 
-            // Smooth animated gradient progress beam while scanning/benchmarking
-            AnimatedVisibility(
-                visible = isFastLoading || isFullScanning || isBenchmarking,
-                enter = expandVertically(tween(220)) + fadeIn(tween(220)),
-                exit = shrinkVertically(tween(260)) + fadeOut(tween(220))
-            ) {
-                AnimatedScanBeam(modifier = Modifier.fillMaxWidth().height(3.dp))
-            }
-
-            // Expandable quick search bar
-            AnimatedVisibility(
-                visible = searchVisible,
-                enter = expandVertically(tween(200)) + fadeIn(tween(200)),
-                exit = shrinkVertically(tween(180)) + fadeOut(tween(160))
-            ) {
+            // Quick search bar (no animated transitions)
+            if (searchVisible) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -811,12 +770,8 @@ fun ServerPickerSheet(
                 }
             }
 
-            // Animated Filter Pills Strip
-            AnimatedVisibility(
-                visible = sources.isNotEmpty(),
-                enter = expandVertically(tween(220)) + fadeIn(tween(220)),
-                exit = fadeOut(tween(150))
-            ) {
+            // Filter Pills Strip (zero jank)
+            if (sources.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     item(key = "default-hindi-dual") {
                         AnimatedFilterPill(
@@ -1098,13 +1053,8 @@ fun ServerPickerSheet(
                 }
             }
 
-            // Primary Quick-Play CTA Button
+            // Primary Quick-Play CTA Button (zero animation overhead)
             val playEnabled = topRecommended != null && launchingSourceKey == null
-            val ctaScale by animateFloatAsState(
-                targetValue = if (launchingSourceKey != null) 0.98f else 1f,
-                animationSpec = spring(stiffness = Spring.StiffnessMedium),
-                label = "ctaScale"
-            )
             val ctaLabel = remember(topRecommended, sourceLanguageTags, launchingSourceKey) {
                 if (launchingSourceKey != null) {
                     "Opening player..."
@@ -1131,7 +1081,6 @@ fun ServerPickerSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
-                    .scale(ctaScale)
                     .alpha(if (topRecommended != null) 1f else 0.55f)
                     .clip(RoundedCornerShape(16.dp))
                     .background(heroGradient)
@@ -1222,72 +1171,6 @@ private fun SummaryStatCell(
 }
 
 @Composable
-private fun AnimatedScanBeam(modifier: Modifier = Modifier) {
-    val infinite = rememberInfiniteTransition(label = "scanBeam")
-    val progress by infinite.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "beamOffset"
-    )
-    Canvas(
-        modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(Color(0xFF1F1D33))
-    ) {
-        val barW = size.width * 0.36f
-        val left = (size.width * progress) - (barW * 0.5f)
-        drawRoundRect(
-            brush = Brush.horizontalGradient(
-                colors = listOf(Color.Transparent, Color(0xFF7C3AED), Color(0xFF22D3EE), Color(0xFFA855F7), Color.Transparent),
-                startX = left,
-                endX = left + barW
-            ),
-            topLeft = Offset(left, 0f),
-            size = Size(barW, size.height),
-            cornerRadius = CornerRadius(size.height, size.height)
-        )
-    }
-}
-
-@Composable
-private fun PulsingStatusDot(color: Color, modifier: Modifier = Modifier) {
-    val infinite = rememberInfiniteTransition(label = "pulseDot")
-    val scale by infinite.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.45f,
-        animationSpec = infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "dotScale"
-    )
-    val alpha by infinite.animateFloat(
-        initialValue = 0.9f,
-        targetValue = 0.2f,
-        animationSpec = infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "dotAlpha"
-    )
-    Box(modifier = modifier.size(12.dp), contentAlignment = Alignment.Center) {
-        Box(
-            modifier = Modifier
-                .size(10.dp)
-                .scale(scale)
-                .alpha(alpha)
-                .clip(CircleShape)
-                .background(color)
-        )
-        Box(
-            modifier = Modifier
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(color)
-                .border(1.dp, Color(0xFF0E0D18), CircleShape)
-        )
-    }
-}
-
-@Composable
 private fun AnimatedFilterPill(
     label: String,
     active: Boolean,
@@ -1298,28 +1181,22 @@ private fun AnimatedFilterPill(
     activeText: Color,
     onClick: () -> Unit
 ) {
-    val animBg by animateColorAsState(if (active) activeBg else bg, tween(180), label = "pillBg")
-    val animBorder by animateColorAsState(if (active) activeBorder else border, tween(180), label = "pillBorder")
-    val animText by animateColorAsState(if (active) activeText else Color(0xFFD1D5DB), tween(180), label = "pillText")
-    val scale by animateFloatAsState(
-        targetValue = if (active) 1.03f else 1f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
-        label = "pillScale"
-    )
+    val pillBg = if (active) activeBg else bg
+    val pillBorder = if (active) activeBorder else border
+    val pillText = if (active) activeText else Color(0xFFD1D5DB)
     Box(
         modifier = Modifier
             .height(29.dp)
-            .scale(scale)
             .clip(RoundedCornerShape(50))
-            .background(animBg)
-            .border(1.dp, animBorder, RoundedCornerShape(50))
+            .background(pillBg)
+            .border(1.dp, pillBorder, RoundedCornerShape(50))
             .clickable(onClick = onClick)
             .padding(horizontal = 11.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            color = animText,
+            color = pillText,
             fontSize = 11.sp,
             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
@@ -1500,18 +1377,14 @@ private fun ServerSourceCard(
     }
 
     val shape = RoundedCornerShape(16.dp)
-    val borderWidth by animateDpAsState(if (isBestPick || isLaunching) 1.5.dp else 1.dp, tween(180), label = "cardBorderW")
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            isLaunching -> Color(0xFF22D3EE)
-            isBestPick -> Color(0xFF9333EA)
-            source.isReachable == true -> Color(0xFF10B981).copy(alpha = 0.35f)
-            source.isReachable == false -> Color(0xFFEF4444).copy(alpha = 0.30f)
-            else -> Color(0xFF26243A)
-        },
-        animationSpec = tween(220),
-        label = "cardBorderC"
-    )
+    val borderWidth = if (isBestPick || isLaunching) 1.5.dp else 1.dp
+    val borderColor = when {
+        isLaunching -> Color(0xFF22D3EE)
+        isBestPick -> Color(0xFF9333EA)
+        source.isReachable == true -> Color(0xFF10B981).copy(alpha = 0.35f)
+        source.isReachable == false -> Color(0xFFEF4444).copy(alpha = 0.30f)
+        else -> Color(0xFF26243A)
+    }
     val bgBrush = remember(isBestPick, isLaunching) {
         when {
             isLaunching -> Brush.horizontalGradient(listOf(Color(0xFF112A3E), Color(0xFF1D163C)))
