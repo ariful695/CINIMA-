@@ -6639,7 +6639,7 @@ class NativePlayerActivity : AppCompatActivity() {
                         val isCloudTranscode = uiTranscodeQuality != null || activeNow.contains("quality=", true)
                         val isSeekingOrResuming = !isLive && (pendingInitialResumeMs >= 4_000L || activeSeekPendingMs >= 4_000L)
                         val hasAnyBackupMirror = currentFallbackIdx + 1 < fallbackUrls.size && prefs.getSettingBoolean("smart_failover", true)
-                        val isInitialStartupWithBackup = !isLive && !hasPlayedCurrentServer && !respectUserSelection && hasAnyBackupMirror && !isSeekingOrResuming && !isCloudTranscode
+                        val isInitialStartupWithBackup = !isLive && !hasPlayedCurrentServer && hasAnyBackupMirror && !isSeekingOrResuming && !isCloudTranscode
                         val stallTimeoutMs = when {
                             isInitialStartupWithBackup -> 6_500L
                             isLive && isProxyOrRemux -> 14_000L
@@ -6647,12 +6647,12 @@ class NativePlayerActivity : AppCompatActivity() {
                             isLocalProxy -> 26_000L
                             isCloudTranscode -> 22_000L
                             !isLive && hasPlayedCurrentServer -> 20_000L
-                            respectUserSelection -> 14_000L
+                            respectUserSelection -> 9_500L
                             hasBackup && isProxyOrRemux -> 12_000L
                             hasBackup && isSeekingOrResuming -> 12_000L
-                            hasBackup -> 8_500L
+                            hasBackup -> 8_000L
                             isSeekingOrResuming -> 15_000L
-                            else -> 14_000L
+                            else -> 12_000L
                         }
                         uiHandler.postDelayed(bufferingTimeout, stallTimeoutMs)
                         uiIsBuffering = true

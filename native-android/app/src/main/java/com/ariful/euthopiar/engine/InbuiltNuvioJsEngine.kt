@@ -219,10 +219,11 @@ class InbuiltNuvioJsEngine(
     // NUVIO_JS_POLYFILL_BOOTSTRAP, compiled plugin AST, and plugin-internal caches (seed/cookie/domain) warm across runs.
     // Scaled down on 32-bit/low-RAM phones to keep native JS heap allocation well under the 32-bit VAS ceiling.
     private val vmThreadSeq = AtomicInteger(1)
-    private val vmPoolSize = if (is32BitProcess || isLowMemoryDevice) 8 else 14
-    private val warmVmIdleTtlMs = 4L * 60L * 1000L
+    // Safe bounded VM pool (4 on 32-bit/low-RAM, 6 on 64-bit) prevents native QuickJS OOM/SIGSEGV crashes
+    private val vmPoolSize = if (is32BitProcess || isLowMemoryDevice) 4 else 6
+    private val warmVmIdleTtlMs = 2L * 60L * 1000L
     private fun effectiveMaxWarmVmsPerSlot(): Int =
-        if (is32BitProcess || isLowMemoryDevice) 2 else 3
+        if (is32BitProcess || isLowMemoryDevice) 1 else 2
     private val slotPermits = Semaphore(vmPoolSize)
     private val vmSlots = Array(vmPoolSize) { idx -> VmSlot(idx) }
     private val vmPoolLock = Any()
@@ -446,13 +447,13 @@ class InbuiltNuvioJsEngine(
         return cleared
     }
 
-    // High-throughput concurrency gates aligned with expanded vmPoolSize so all 24+ repos run rapidly without starvation
-    private val scriptFetchGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 18 else 32)
-    private val instantRunGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 6 else 10)
-    private val fastRunGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 6 else 12)
-    private val deepRunGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 5 else 10)
-    private val allRunGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 8 else 14)
-    private val globalManifestGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 18 else 28)
+    // Balanced throughput concurrency gates aligned with safe vmPoolSize to prevent native crashes and frame drops
+    private val scriptFetchGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 8 else 12)
+    private val instantRunGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 4 else 6)
+    private val fastRunGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 4 else 6)
+    private val deepRunGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 3 else 5)
+    private val allRunGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 4 else 6)
+    private val globalManifestGate = Semaphore(if (is32BitProcess || isLowMemoryDevice) 12 else 16)
 
     private val manifestCache = ConcurrentHashMap<String, CachedEntry<ManifestPayload>>()
     private val manifestInFlight = ConcurrentHashMap<String, CompletableDeferred<ManifestPayload?>>()
@@ -1102,28 +1103,41 @@ class InbuiltNuvioJsEngine(
             )
         )
 
-        // Include ALL enabled scrapers from ALL enabled repos without per-family caps or maxBatch truncation
-        val ordered = mutableListOf<ScraperMeta>()
+        // Round-robin interleave across distinct provider families so ~2-3 diverse providers run immediately (~28 fast scrapers max)
+        val byFamily = LinkedHashMap<String, MutableList<ScraperMeta>>()
         for (s in preRanked) {
             val scriptKey = "${s.baseUrl}/${s.filename}".lowercase(Locale.US)
             if (claimedScriptKeys != null && !claimedScriptKeys.add(scriptKey)) continue
-            ordered.add(s)
+            val family = normalizeScraperFamily(s.id).ifBlank { s.id.lowercase(Locale.US) }
+            byFamily.getOrPut(family) { mutableListOf() }.add(s)
         }
-
-        val toRun = ordered
+        val toRun = mutableListOf<ScraperMeta>()
+        val familyIterators = byFamily.values.map { it.take(2).iterator() }
+        val maxScrapersBudget = if (isLowMemoryDevice || is32BitProcess) 20 else 28
+        while (toRun.size < maxScrapersBudget) {
+            var addedInPass = false
+            for (iter in familyIterators) {
+                if (iter.hasNext()) {
+                    toRun.add(iter.next())
+                    addedInPass = true
+                    if (toRun.size >= maxScrapersBudget) break
+                }
+            }
+            if (!addedInPass) break
+        }
         if (toRun.isEmpty()) {
             return@coroutineScope StreamResolutionResult(emptyList(), emptyList())
         }
 
         val execTimeoutMs = when {
-            lane == "all" && isAnime -> 11_000L
-            lane == "all" -> 9_500L
-            isAnime && lane == "instant" -> 8_500L
-            isAnime && lane == "fast" -> 10_000L
-            isAnime -> 12_000L
-            lane == "instant" -> 6_500L
-            lane == "fast" -> 8_000L
-            else -> 9_500L
+            lane == "all" && isAnime -> 6_500L
+            lane == "all" -> 6_000L
+            isAnime && lane == "instant" -> 6_000L
+            isAnime && lane == "fast" -> 6_500L
+            isAnime -> 7_000L
+            lane == "instant" -> 5_000L
+            lane == "fast" -> 6_000L
+            else -> 6_800L
         }
         val laneGate = when (lane) {
             "all" -> allRunGate
@@ -1133,16 +1147,21 @@ class InbuiltNuvioJsEngine(
         }
         val collectedSources = mutableListOf<StreamSource>()
         val collectedSubs = mutableListOf<SubtitleTrack>()
+        val familyCounts = HashMap<String, Int>()
         val seenUrls = hashSetOf<String>()
         val seenSubUrls = hashSetOf<String>()
         val listLock = Any()
         val completedJobs = AtomicInteger(0)
         val totalTargets = toRun.size
         val allDoneSignal = CompletableDeferred<Unit>()
+        val maxSourcesPerFamily = 3
+        val targetBalancedSources = 18
+        val targetDistinctFamilies = 5
 
         val jobs = toRun.map { scraper ->
             async(Dispatchers.IO) {
                 val scriptKey = "${scraper.baseUrl}/${scraper.filename}".lowercase(Locale.US)
+                val scraperFamily = normalizeScraperFamily(scraper.id).ifBlank { scraper.providerNameOrIdFallback(scraper.id) }
                 try {
                     val res = runSingleScraper(
                         scraper = scraper,
@@ -1170,12 +1189,16 @@ class InbuiltNuvioJsEngine(
                     }
                     val freshSources = mutableListOf<StreamSource>()
                     val freshSubs = mutableListOf<SubtitleTrack>()
+                    var enoughBalanced = false
                     synchronized(listLock) {
                         for (src in res.sources) {
+                            val currentCount = familyCounts[scraperFamily] ?: 0
+                            if (currentCount >= maxSourcesPerFamily) break
                             val key = "${src.url}::${src.audioLanguage}::${src.providerName}".lowercase(Locale.US)
                             if (src.url.isNotBlank() && seenUrls.add(key)) {
                                 collectedSources.add(src)
                                 freshSources.add(src)
+                                familyCounts[scraperFamily] = currentCount + 1
                             }
                         }
                         for (sub in res.subtitles) {
@@ -1184,9 +1207,13 @@ class InbuiltNuvioJsEngine(
                                 freshSubs.add(sub)
                             }
                         }
+                        enoughBalanced = collectedSources.size >= targetBalancedSources && familyCounts.size >= targetDistinctFamilies
                     }
                     if ((freshSources.isNotEmpty() || freshSubs.isNotEmpty()) && onBatch != null) {
                         onBatch(StreamResolutionResult(freshSources, freshSubs))
+                    }
+                    if (enoughBalanced) {
+                        allDoneSignal.complete(Unit)
                     }
                 } catch (c: CancellationException) {
                     claimedScriptKeys?.remove(scriptKey)
@@ -1203,7 +1230,7 @@ class InbuiltNuvioJsEngine(
             }
         }
 
-        val overallWaitMs = if (lane == "all") 14_500L else if (lane == "deep") execTimeoutMs + 4_500L else execTimeoutMs + 2_500L
+        val overallWaitMs = if (lane == "all") 7_400L else execTimeoutMs + 1_200L
         withTimeoutOrNull(overallWaitMs) {
             allDoneSignal.await()
         }
@@ -1214,6 +1241,9 @@ class InbuiltNuvioJsEngine(
             subtitles = synchronized(listLock) { collectedSubs.toList() }
         )
     }
+
+    private fun ScraperMeta.providerNameOrIdFallback(fallback: String): String =
+        name.ifBlank { fallback }.lowercase(Locale.US)
 
     private suspend fun runSingleScraper(
         scraper: ScraperMeta,
@@ -1267,7 +1297,7 @@ class InbuiltNuvioJsEngine(
         val startedAtMs = System.currentTimeMillis()
         val rawJson = laneGate.withPermit {
             val slot = try {
-                withTimeoutOrNull(8_500L) { borrowVmSlot(scriptUrl) }
+                withTimeoutOrNull(4_500L) { borrowVmSlot(scriptUrl) }
             } catch (c: CancellationException) {
                 throw c
             } ?: return@withPermit null
@@ -2334,14 +2364,31 @@ class InbuiltNuvioJsEngine(
             }
         }
 
-        // Order fastest direct playback first: MP4 -> HLS -> MKV
-        val sortedSources = sources.sortedBy { s ->
-            when (s.format.lowercase(Locale.US)) {
-                "mp4" -> 0
-                "hls" -> 1
-                else -> 2
-            }
-        }
+        // Order fastest Hindi/720p direct playback first (MP4 -> HLS -> MKV) and cap per scraper to keep results diverse
+        val sortedSources = sources.sortedWith(
+            compareBy<StreamSource>(
+                {
+                    val langLow = "${it.audioLanguage} ${it.label}".lowercase(Locale.US)
+                    if (langLow.contains("hindi") || langLow.contains("dual") || langLow.contains("multi")) 0 else 1
+                },
+                {
+                    when (it.format.lowercase(Locale.US)) {
+                        "mp4" -> 0
+                        "hls" -> 1
+                        else -> 2
+                    }
+                },
+                {
+                    val q = it.quality.lowercase(Locale.US)
+                    when {
+                        q.contains("720") -> 0
+                        q.contains("1080") -> 1
+                        q.contains("480") -> 2
+                        else -> 3
+                    }
+                }
+            )
+        ).take(4)
         return StreamResolutionResult(sortedSources, subs)
     }
 

@@ -46,9 +46,9 @@ private class ProbeTiming {
 
 private val sharedProbeClient: OkHttpClient by lazy {
     PlayerPlaybackNetworking.probeHttpClient.newBuilder()
-        .connectTimeout(1_300, TimeUnit.MILLISECONDS)
-        .readTimeout(1_500, TimeUnit.MILLISECONDS)
-        .callTimeout(2_000, TimeUnit.MILLISECONDS)
+        .connectTimeout(1_100, TimeUnit.MILLISECONDS)
+        .readTimeout(1_200, TimeUnit.MILLISECONDS)
+        .callTimeout(1_600, TimeUnit.MILLISECONDS)
         .eventListenerFactory { call ->
             val timing = call.request().tag(ProbeTiming::class.java)
             object : EventListener() {
@@ -77,9 +77,9 @@ internal suspend fun benchmarkServerSources(sources: List<StreamSource>): List<S
     val probeIndices = sources.mapIndexedNotNull { idx, source ->
         val clean = source.url.trim()
         if (!isP2pSource(source) && (clean.startsWith("https://", true) || clean.startsWith("http://", true))) idx else null
-    }.take(48).toSet()
+    }.take(20).toSet()
 
-    val gate = Semaphore(16)
+    val gate = Semaphore(10)
     sources.mapIndexed { idx, source ->
         async {
             if (!probeIndices.contains(idx)) {
@@ -777,9 +777,9 @@ private suspend fun probeTopAutoplayCandidates(
     isAnimeTarget: Boolean = false
 ): List<StreamSource> = coroutineScope {
     val probeTimeoutClient = sharedProbeClient.newBuilder()
-        .connectTimeout(900, TimeUnit.MILLISECONDS)
-        .readTimeout(1_000, TimeUnit.MILLISECONDS)
-        .callTimeout(1_400, TimeUnit.MILLISECONDS)
+        .connectTimeout(850, TimeUnit.MILLISECONDS)
+        .readTimeout(950, TimeUnit.MILLISECONDS)
+        .callTimeout(1_300, TimeUnit.MILLISECONDS)
         .build()
     val eligible = candidates.withIndex().filter { (_, src) ->
         !isP2pSource(src) &&
@@ -791,7 +791,7 @@ private suspend fun probeTopAutoplayCandidates(
         StreamAcceleratorEngine.isHostCoolingDown(src.url) ||
             StreamAcceleratorEngine.isHostPersistentlyUnhealthy(src.url)
     }
-    val targets = (if (healthyFirst.isNotEmpty()) healthyFirst else eligible).take(16)
+    val targets = (if (healthyFirst.isNotEmpty()) healthyFirst else eligible).take(12)
     if (targets.isEmpty()) return@coroutineScope candidates
 
     val topTargetIdx = targets.first().index
@@ -894,7 +894,7 @@ private suspend fun probeTopAutoplayCandidates(
         }
     }
 
-    withTimeoutOrNull(1_100L) {
+    withTimeoutOrNull(850L) {
         firstWinner.await()
     }
     jobs.forEach { it.cancel() }

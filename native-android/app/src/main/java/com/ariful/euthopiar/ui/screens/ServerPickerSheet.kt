@@ -65,6 +65,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -98,11 +99,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -208,8 +211,10 @@ fun ServerPickerSheet(
     var lastResolveError by remember(target) { mutableStateOf<String?>(null) }
     var refreshSeed by remember(target) { mutableIntStateOf(0) }
     var preloadedRefreshTick by remember(target) { mutableIntStateOf(0) }
+    var scanSecondsLeft by remember(target, refreshSeed) { mutableIntStateOf(8) }
     val multiPartPrewarmed = remember(target, refreshSeed) { ConcurrentHashMap.newKeySet<String>() }
     val launchDispatched = remember(target) { AtomicBoolean(false) }
+    val activeScanJobRef = remember(target) { AtomicReference<Job?>(null) }
 
     val refreshSpinTarget = refreshSeed * 360f
     val refreshRotation by animateFloatAsState(
@@ -218,7 +223,27 @@ fun ServerPickerSheet(
         label = "refreshSpin"
     )
 
+    DisposableEffect(target) {
+        onDispose {
+            activeScanJobRef.getAndSet(null)?.cancel()
+        }
+    }
+
+    LaunchedEffect(target, refreshSeed, isFullScanning) {
+        if (!isFullScanning) {
+            scanSecondsLeft = 0
+            return@LaunchedEffect
+        }
+        scanSecondsLeft = 8
+        while (scanSecondsLeft > 0 && isFullScanning) {
+            delay(1_000L)
+            if (!isFullScanning) break
+            scanSecondsLeft = (scanSecondsLeft - 1).coerceAtLeast(0)
+        }
+    }
+
     LaunchedEffect(target, refreshSeed) {
+        activeScanJobRef.getAndSet(coroutineContext[Job])?.cancel()
         val forceRefresh = refreshSeed > 0
         StreamingPlaybackCacheManager.warmCacheAsync(context)
         isFastLoading = sources.isEmpty() || forceRefresh
@@ -298,75 +323,77 @@ fun ServerPickerSheet(
         val firstBatchPublished = AtomicBoolean(false)
 
         try {
-            coroutineScope {
-                val processorJob = launch(Dispatchers.Default) {
-                    var lastFlushAt = 0L
-                    for (_sig in sortFlushSignal) {
-                        val isFirst = !firstBatchPublished.get()
-                        if (!isFirst) {
-                            val sinceLast = System.currentTimeMillis() - lastFlushAt
-                            if (sinceLast < 70L) {
-                                delay(70L - sinceLast)
+            withTimeoutOrNull(8_200L) {
+                coroutineScope {
+                    val processorJob = launch(Dispatchers.Default) {
+                        var lastFlushAt = 0L
+                        for (_sig in sortFlushSignal) {
+                            val isFirst = !firstBatchPublished.get()
+                            if (!isFirst) {
+                                val sinceLast = System.currentTimeMillis() - lastFlushAt
+                                if (sinceLast < 180L) {
+                                    delay(180L - sinceLast)
+                                }
+                                while (sortFlushSignal.tryReceive().isSuccess) {
+                                    // Coalesce rapid emissions into smooth frame updates
+                                }
                             }
-                            while (sortFlushSignal.tryReceive().isSuccess) {
-                                // Coalesce rapid emissions into a single frame-smooth update
+                            val snapshot = latestRawRef.get()
+                            if (snapshot.isEmpty()) continue
+                            val sorted = mergeAndSort(snapshot).take(20)
+                            lastFlushAt = System.currentTimeMillis()
+                            firstBatchPublished.set(true)
+                            withContext(Dispatchers.Main) {
+                                sources = sorted
+                                isFastLoading = false
                             }
-                        }
-                        val snapshot = latestRawRef.get()
-                        if (snapshot.isEmpty()) continue
-                        val sorted = mergeAndSort(snapshot)
-                        lastFlushAt = System.currentTimeMillis()
-                        firstBatchPublished.set(true)
-                        withContext(Dispatchers.Main) {
-                            sources = sorted
-                            isFastLoading = false
-                        }
-                        val verifiedLive = sorted.filter { it.isReachable == true }
-                        if (verifiedLive.isNotEmpty()) {
-                            triggerTopMultiPartWarmup(verifiedLive, maxTargets = 1)
-                        }
-                        val toProbeNow = sorted.filter {
-                            it.url.startsWith("http", true) &&
-                                !it.url.startsWith("stremio-lazy://", true) &&
-                                it.isReachable == null &&
-                                probedOrInFlight.add(it.url.trim())
-                        }.take(24)
-                        if (toProbeNow.isNotEmpty()) {
-                            launch(Dispatchers.IO) {
-                                withContext(Dispatchers.Main) { isBenchmarking = true }
-                                try {
-                                    val probed = benchmarkServerSources(toProbeNow)
-                                    probed.forEach { p ->
-                                        probedByUrl[p.url.trim()] = p
+                            val verifiedLive = sorted.filter { it.isReachable == true }
+                            if (verifiedLive.isNotEmpty()) {
+                                triggerTopMultiPartWarmup(verifiedLive, maxTargets = 2)
+                            }
+                            val toProbeNow = sorted.filter {
+                                it.url.startsWith("http", true) &&
+                                    !it.url.startsWith("stremio-lazy://", true) &&
+                                    it.isReachable == null &&
+                                    probedOrInFlight.add(it.url.trim())
+                            }.take(20)
+                            if (toProbeNow.isNotEmpty()) {
+                                launch(Dispatchers.IO) {
+                                    withContext(Dispatchers.Main) { isBenchmarking = true }
+                                    try {
+                                        val probed = benchmarkServerSources(toProbeNow)
+                                        probed.forEach { p ->
+                                            probedByUrl[p.url.trim()] = p
+                                        }
+                                        sortFlushSignal.trySend(Unit)
+                                    } finally {
+                                        withContext(Dispatchers.Main) { isBenchmarking = false }
                                     }
-                                    sortFlushSignal.trySend(Unit)
-                                } finally {
-                                    withContext(Dispatchers.Main) { isBenchmarking = false }
                                 }
                             }
                         }
                     }
-                }
 
-                repository.resolveStreamsProgressive(target, forceRefresh = forceRefresh).collect { batch ->
-                    val filteredBatch = batch.sources.filter {
-                        !isP2pSource(it) &&
-                            !isBlockedDeadProvider(it) &&
-                            AvoRepository.isAllowedStreamLanguage(it, isAnimeSheetTarget, target.item.originalLanguage)
-                    }
-                    if (filteredBatch.isNotEmpty() || batch.subtitles.isNotEmpty()) {
-                        if (filteredBatch.isNotEmpty()) {
-                            latestRawRef.set(filteredBatch)
-                            isFastLoading = false
-                            sortFlushSignal.trySend(Unit)
+                    repository.resolveStreamsProgressive(target, forceRefresh = forceRefresh).collect { batch ->
+                        val filteredBatch = batch.sources.filter {
+                            !isP2pSource(it) &&
+                                !isBlockedDeadProvider(it) &&
+                                AvoRepository.isAllowedStreamLanguage(it, isAnimeSheetTarget, target.item.originalLanguage)
                         }
-                        if (batch.subtitles.isNotEmpty()) {
-                            subtitles = batch.subtitles
+                        if (filteredBatch.isNotEmpty() || batch.subtitles.isNotEmpty()) {
+                            if (filteredBatch.isNotEmpty()) {
+                                latestRawRef.set(filteredBatch)
+                                isFastLoading = false
+                                sortFlushSignal.trySend(Unit)
+                            }
+                            if (batch.subtitles.isNotEmpty()) {
+                                subtitles = batch.subtitles
+                            }
                         }
                     }
+                    sortFlushSignal.close()
+                    processorJob.join()
                 }
-                sortFlushSignal.close()
-                processorJob.join()
             }
         } catch (c: CancellationException) {
             throw c
@@ -378,35 +405,37 @@ fun ServerPickerSheet(
         }
         isFastLoading = false
         isFullScanning = false
-        val remainingUnprobed = sources.filter {
-            it.url.startsWith("http", true) &&
-                !it.url.startsWith("stremio-lazy://", true) &&
-                it.isReachable == null &&
-                probedOrInFlight.add(it.url.trim())
-        }.take(64)
-        if (remainingUnprobed.isNotEmpty()) {
-            isBenchmarking = true
-            try {
-                remainingUnprobed.chunked(24).forEach { chunk ->
-                    val probed = benchmarkServerSources(chunk)
-                    probed.forEach { p -> probedByUrl[p.url.trim()] = p }
-                }
-            } catch (c: CancellationException) {
-                throw c
-            } catch (_: Exception) {
-            } finally {
-                isBenchmarking = false
-            }
-        }
+        isBenchmarking = false
         val finalRaw = latestRawRef.get().ifEmpty { sources }
-        if (finalRaw.isNotEmpty() && (remainingUnprobed.isNotEmpty() || probedByUrl.isNotEmpty())) {
+        if (finalRaw.isNotEmpty()) {
+            val remainingUnprobed = finalRaw.filter {
+                it.url.startsWith("http", true) &&
+                    !it.url.startsWith("stremio-lazy://", true) &&
+                    probedByUrl[it.url.trim()] == null &&
+                    probedOrInFlight.add(it.url.trim())
+            }.take(12)
+            if (remainingUnprobed.isNotEmpty()) {
+                isBenchmarking = true
+                try {
+                    withTimeoutOrNull(1_600L) {
+                        benchmarkServerSources(remainingUnprobed).forEach { p ->
+                            probedByUrl[p.url.trim()] = p
+                        }
+                    }
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: Exception) {
+                } finally {
+                    isBenchmarking = false
+                }
+            }
             val mergedFinal = withContext(Dispatchers.Default) {
-                mergeAndSort(finalRaw)
+                mergeAndSort(finalRaw).take(20)
             }
             sources = mergedFinal
             triggerTopMultiPartWarmup(
                 mergedFinal.filter { it.isReachable == true }.ifEmpty { mergedFinal },
-                maxTargets = 2
+                maxTargets = 3
             )
         }
     }
@@ -495,7 +524,7 @@ fun ServerPickerSheet(
             language = sortLang,
             preferredQuality = preferredQuality,
             preferHindi = preferHindiDualDefault || selectedLanguage == "Hindi" || selectedLanguage == "Dual Audio"
-        )
+        ).distinctBy { serverSelectionKey(it) }
     }
 
     val topRecommended = remember(filteredSources) {
@@ -524,6 +553,8 @@ fun ServerPickerSheet(
         val key = serverSelectionKey(src)
         if (!launchDispatched.compareAndSet(false, true)) return
         launchingSourceKey = key
+        // Cancel background scanning/probing immediately so player gets 100% network & CPU
+        activeScanJobRef.getAndSet(null)?.cancel()
         if (!isP2pSource(src) && src.url.startsWith("http", true) && !src.url.startsWith("stremio-lazy://", true)) {
             StreamAcceleratorEngine.prewarmSelectedClickAsync(
                 context = context,
@@ -537,7 +568,10 @@ fun ServerPickerSheet(
     }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            activeScanJobRef.getAndSet(null)?.cancel()
+            onDismiss()
+        },
         sheetState = sheetState,
         containerColor = sheetBg,
         contentColor = Color.White,
@@ -598,7 +632,7 @@ fun ServerPickerSheet(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
                             text = "Select Server",
@@ -608,6 +642,26 @@ fun ServerPickerSheet(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (isFullScanning && scanSecondsLeft > 0) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(cyanAccent.copy(alpha = 0.16f))
+                                    .border(1.dp, cyanAccent.copy(alpha = 0.45f), RoundedCornerShape(50))
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Material3ExpressiveLoader(size = 12.dp, color = cyanAccent)
+                                Text(
+                                    text = "${scanSecondsLeft}s",
+                                    color = Color(0xFF67E8F9),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                         AnimatedContent(
                             targetState = sources.size,
                             transitionSpec = { (fadeIn(tween(180)) + slideInVertically { it / 2 }) togetherWith fadeOut(tween(120)) },
@@ -622,7 +676,7 @@ fun ServerPickerSheet(
                                         .padding(horizontal = 8.dp, vertical = 2.dp)
                                 ) {
                                     Text(
-                                        text = if (liveCount > 0) "$count · $liveCount live" else "$count found",
+                                        text = if (liveCount > 0) "$count · $liveCount live" else "$count ready",
                                         color = if (liveCount > 0) Color(0xFF6EE7B7) else Color(0xFFD8B4FE),
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold,
@@ -639,11 +693,11 @@ fun ServerPickerSheet(
                         label = "headerSubtitle"
                     ) { (fast, scanning, bench) ->
                         val text = when {
-                            fast && sources.isEmpty() -> "Scanning 24 repos for fastest Hindi & 720p..."
-                            bench -> "Checking ping & speed · Tap any row to play"
-                            scanning -> "More providers arriving live · Tap to play"
+                            fast && sources.isEmpty() -> "Fast multi-provider scan (${scanSecondsLeft}s) · Hindi & 720p..."
+                            bench -> "Testing fastest ping (${scanSecondsLeft}s) · Tap any row to play"
+                            scanning -> "Balancing top providers (${scanSecondsLeft}s) · Tap to play"
                             filteredSources.isEmpty() -> "Try Retry or clear active filters"
-                            else -> "Tap any server to play instantly"
+                            else -> "Tap any server to start instant playback"
                         }
                         Text(
                             text = text,
@@ -692,7 +746,10 @@ fun ServerPickerSheet(
                         tint = Color(0xFFE2E8F0),
                         bg = surfaceBg,
                         border = surfaceBorder,
-                        onClick = onDismiss
+                        onClick = {
+                            activeScanJobRef.getAndSet(null)?.cancel()
+                            onDismiss()
+                        }
                     )
                 }
             }
@@ -883,9 +940,13 @@ fun ServerPickerSheet(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Material3ExpressiveLoader(size = 40.dp, color = violetEnd)
+                            Material3ExpressiveLoader(
+                                size = 48.dp,
+                                color = Color(0xFFDDD6FE),
+                                containerColor = Color(0xFF281F47)
+                            )
                             Text(
-                                text = "Finding fastest Hindi & 720p servers...",
+                                text = "Fetching top servers across providers (${scanSecondsLeft}s)...",
                                 color = Color(0xFFD1D5DB),
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -984,11 +1045,6 @@ fun ServerPickerSheet(
                         val isLaunching = launchingSourceKey == itemKey
                         val isHindi = isHindiOrDualSource(src, sourceLanguageTags[itemKey].orEmpty())
                         ServerSourceCard(
-                            modifier = Modifier.animateItem(
-                                fadeInSpec = tween(220),
-                                placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                                fadeOutSpec = tween(140)
-                            ),
                             source = src,
                             index = idx,
                             isBestPick = isBest,

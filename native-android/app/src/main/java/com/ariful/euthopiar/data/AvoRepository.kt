@@ -4216,6 +4216,7 @@ class AvoRepository(private val prefs: AppPreferences) {
         val plavioCompleted = AtomicBoolean(directStremioAddons.isEmpty())
         val directSourceArrived = CompletableDeferred<Unit>()
         val directWaveDone = CompletableDeferred<Unit>()
+        val balancedReadySignal = CompletableDeferred<Unit>()
 
         val mutex = Mutex()
         val accumulatedSources = mutableListOf<StreamSource>()
@@ -4223,6 +4224,93 @@ class AvoRepository(private val prefs: AppPreferences) {
 
         fun normalizeSourceUrlKey(raw: String): String =
             raw.trim().substringBefore("#").lowercase()
+
+        fun providerFamilyBucket(src: StreamSource): String {
+            val hay = "${src.providerName} ${src.id}".lowercase()
+            return when {
+                hay.contains("plavio") || hay.contains("palvio") -> "palvio"
+                hay.contains("cncverse") -> "cncverse"
+                hay.contains("cinezo") -> "cinezo"
+                hay.contains("netmirror") || hay.contains("net77") || hay.contains("net11") -> "netmirror"
+                hay.contains("7cloud") || hay.contains("sevencloud") -> "7clouds"
+                hay.contains("4khdhub") || hay.contains("hdhub") -> "hdhub"
+                hay.contains("raghav") -> "raghav"
+                hay.contains("movies4u") -> "movies4u"
+                hay.contains("moviesdrive") -> "moviesdrive"
+                hay.contains("vegamovies") -> "vegamovies"
+                hay.contains("hianime") -> "hianime"
+                hay.contains("animepahe") -> "animepahe"
+                hay.contains("showbox") -> "showbox"
+                hay.contains("movy") -> "movy"
+                hay.contains("bingr") -> "bingr"
+                hay.contains("uhdmovies") -> "uhdmovies"
+                else -> src.providerName
+                    .lowercase()
+                    .replace(Regex("\\([^)]*\\)|euthopiar|direct|hd|4k|1080p|720p"), "")
+                    .replace(Regex("[^a-z0-9]"), "")
+                    .ifBlank { src.id.substringBeforeLast("-").lowercase() }
+            }
+        }
+
+        fun balanceDiverseProviders(raw: List<StreamSource>, maxPerProvider: Int = 3, maxTotal: Int = 20): List<StreamSource> {
+            val deduped = raw.distinctBy { normalizeSourceUrlKey(it.url) }
+            if (deduped.size <= maxTotal) return deduped
+            val buckets = LinkedHashMap<String, List<StreamSource>>()
+            deduped.groupBy(::providerFamilyBucket).forEach { (family, list) ->
+                buckets[family] = list.sortedWith(
+                    compareBy<StreamSource>(
+                        {
+                            val langHay = "${it.audioLanguage} ${it.label}".lowercase()
+                            if (langHay.contains("hindi") || langHay.contains("dual") || langHay.contains("multi")) 0 else 1
+                        },
+                        { if (it.url.contains("remux=1", true)) 1 else 0 },
+                        {
+                            when (it.format.lowercase()) {
+                                "mp4" -> 0
+                                "hls" -> 1
+                                else -> 2
+                            }
+                        },
+                        {
+                            val q = it.quality.lowercase()
+                            when {
+                                q.contains("720") -> 0
+                                q.contains("1080") -> 1
+                                q.contains("480") -> 2
+                                q.contains("4k") || q.contains("2160") -> 4
+                                else -> 3
+                            }
+                        }
+                    )
+                )
+            }
+            val result = ArrayList<StreamSource>(maxTotal)
+            val seen = HashSet<String>(maxTotal * 2)
+            for (round in 0 until maxPerProvider) {
+                for ((_, list) in buckets) {
+                    if (round < list.size) {
+                        val pick = list[round]
+                        if (seen.add(normalizeSourceUrlKey(pick.url))) {
+                            result.add(pick)
+                            if (result.size >= maxTotal) return result
+                        }
+                    }
+                }
+            }
+            // If fewer than 15 streams found from limited working providers, allow 1 extra round-robin pass
+            if (result.size < 15) {
+                for ((_, list) in buckets) {
+                    if (maxPerProvider < list.size) {
+                        val pick = list[maxPerProvider]
+                        if (seen.add(normalizeSourceUrlKey(pick.url))) {
+                            result.add(pick)
+                            if (result.size >= maxTotal) return result
+                        }
+                    }
+                }
+            }
+            return result
+        }
 
         val blockedTubeRegex = Regex("youtube\\.com|youtu\\.be|youtube-nocookie\\.com|peertube|joinpeertube", RegexOption.IGNORE_CASE)
         suspend fun emitBatch(newSources: List<StreamSource>, newSubs: List<SubtitleTrack>, forceEmit: Boolean = false) {
@@ -4243,6 +4331,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 directSourceArrived.complete(Unit)
             }
             if (!forceEmit && allowedSources.isEmpty() && newSubs.isEmpty()) return
+            var shouldCompleteEarly = false
             val snapshot = mutex.withLock {
                 val existingUrlKeys = accumulatedSources.map { normalizeSourceUrlKey(it.url) }.toMutableSet()
                 allowedSources.forEach { src ->
@@ -4257,16 +4346,26 @@ class AvoRepository(private val prefs: AppPreferences) {
                         accumulatedSubs.add(sub)
                     }
                 }
+                val balanced = balanceDiverseProviders(accumulatedSources)
+                val distinctProviders = balanced.map(::providerFamilyBucket).toSet().size
+                shouldCompleteEarly = balanced.size >= 18 && distinctProviders >= 5
                 StreamResolutionResult(
-                    sources = accumulatedSources.distinctBy { normalizeSourceUrlKey(it.url) },
-                    subtitles = accumulatedSubs.distinctBy { it.url },
+                    sources = balanced,
+                    subtitles = accumulatedSubs.distinctBy { it.url }.take(20),
                     plavioCompleted = plavioCompleted.get()
                 )
+            }
+            if (shouldCompleteEarly) {
+                balancedReadySignal.complete(Unit)
             }
             send(snapshot)
         }
 
-        coroutineScope {
+        // Smart 8-second discovery window: fetches ~2-3 fast diverse streams across multiple providers (~15-20 total),
+        // finishing early once 18 streams from >=5 providers land or all jobs finish, or cancelling slow trailing requests cleanly at 8s.
+        withTimeoutOrNull(8_000L) {
+            coroutineScope {
+                val workerJobs = mutableListOf<kotlinx.coroutines.Job>()
             // Resolve IMDb ID, Anime Kitsu ID & TMDB Episode Mapping concurrently at t=0ms with zero serial blocking
             val imdbJob = async { resolveImdbId(item) }
             val kitsuJob = if (isAnimeMedia) async { resolveAnimeKitsuId(item, item.imdbId) } else null
@@ -4300,7 +4399,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 if (plavioAddons.isEmpty()) {
                     plavioCompleted.set(true)
                 } else {
-                    launch {
+                    workerJobs += launch {
                         val quickPair = coroutineScope {
                             val imdbD = async {
                                 item.imdbId?.takeIf { it.startsWith("tt", true) }
@@ -4335,7 +4434,7 @@ class AvoRepository(private val prefs: AppPreferences) {
                 }
 
                 if (otherDirectAddons.isNotEmpty()) {
-                    launch {
+                    workerJobs += launch {
                         try {
                             val resolvedPair = coroutineScope {
                                 val imdbD = async {
@@ -4402,7 +4501,7 @@ class AvoRepository(private val prefs: AppPreferences) {
 
             // Unified On-Device QuickJS Nuvio Pass: run ALL enabled scrapers from ALL enabled repos concurrently (no Wave 0/1/2 gating)
             if (allNuvioUrls.isNotEmpty()) {
-                launch {
+                workerJobs += launch {
                     try {
                         val nuvioImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
                             ?: sharedImdbCache[targetAltTitlesKey]
@@ -4459,7 +4558,7 @@ class AvoRepository(private val prefs: AppPreferences) {
 
             // Archive.org direct MP4s when available
             if (!item.archiveIdentifier.isNullOrBlank()) {
-                launch {
+                workerJobs += launch {
                     try {
                         val arch = resolveArchiveStreams(item.archiveIdentifier)
                         emitBatch(arch, emptyList())
@@ -4469,8 +4568,25 @@ class AvoRepository(private val prefs: AppPreferences) {
                     }
                 }
             }
+                val allWorkersWatcher = launch {
+                    workerJobs.forEach { it.join() }
+                    balancedReadySignal.complete(Unit)
+                }
+                try {
+                    balancedReadySignal.await()
+                    if (workerJobs.any { it.isActive }) {
+                        kotlinx.coroutines.delay(350L)
+                    }
+                } finally {
+                    allWorkersWatcher.cancel()
+                    workerJobs.forEach { it.cancel() }
+                    imdbJob.cancel()
+                    kitsuJob?.cancel()
+                    epMappingJob?.cancel()
+                }
+            }
         }
-        // Automatic unquarantined recovery pass when primary scan produced zero playable streams
+        // Automatic quick recovery pass (max 4.5s) only if the primary 8s window returned zero playable streams
         val isEmptyAfterPrimary = mutex.withLock { accumulatedSources.isEmpty() }
         if (isEmptyAfterPrimary) {
             sharedHostCooldownUntilMs.clear()
@@ -4478,74 +4594,76 @@ class AvoRepository(private val prefs: AppPreferences) {
             cncVerseCooldownUntilMs = 0L
             runCatching { PlayerPlaybackNetworking.clearNegativeDnsCache() }
             runCatching { localNuvioEngine.resetAllQuarantines() }
-            coroutineScope {
-                val recoveryImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
-                    ?: sharedImdbCache[targetAltTitlesKey]
-                    ?: withTimeoutOrNull(2_000L) { resolveImdbId(item) }.orEmpty()
-                val recoveryKitsu = if (isAnimeMedia) {
-                    sharedKitsuCache[targetAltTitlesKey]
-                        ?: withTimeoutOrNull(1_500L) { resolveAnimeKitsuId(item, recoveryImdb.ifBlank { null }) }.orEmpty()
-                } else {
-                    ""
-                }
-                val recoveryAlts = sharedAnimeAltTitlesCache[targetAltTitlesKey].orEmpty()
-                if (directStremioAddons.isNotEmpty()) {
-                    val recEpMap = EpisodeMappingInfo(
-                        imdbId = recoveryImdb.ifBlank { null },
-                        kitsuId = recoveryKitsu.ifBlank { null }
-                    )
-                    launch {
-                        directStremioAddons.map { addon ->
-                            async {
-                                try {
-                                    val list = queryStremioAddon(
-                                        addon,
-                                        target,
-                                        recoveryImdb.ifBlank { null },
-                                        recEpMap,
-                                        null,
-                                        kitsuId = recoveryKitsu.ifBlank { null }
-                                    )
-                                    if (list.isNotEmpty()) {
-                                        emitBatch(list, emptyList(), forceEmit = true)
-                                    }
-                                } catch (c: kotlinx.coroutines.CancellationException) {
-                                    throw c
-                                } catch (_: Throwable) {
-                                }
-                            }
-                        }.awaitAll()
+            withTimeoutOrNull(4_500L) {
+                coroutineScope {
+                    val recoveryImdb = item.imdbId?.takeIf { it.startsWith("tt", true) }
+                        ?: sharedImdbCache[targetAltTitlesKey]
+                        ?: withTimeoutOrNull(1_500L) { resolveImdbId(item) }.orEmpty()
+                    val recoveryKitsu = if (isAnimeMedia) {
+                        sharedKitsuCache[targetAltTitlesKey]
+                            ?: withTimeoutOrNull(1_200L) { resolveAnimeKitsuId(item, recoveryImdb.ifBlank { null }) }.orEmpty()
+                    } else {
+                        ""
                     }
-                }
-                if (allNuvioUrls.isNotEmpty()) {
-                    launch {
-                        try {
-                            localNuvioEngine.resolveStreams(
-                                manifestUrls = allNuvioUrls,
-                                tmdbId = item.id,
-                                mediaType = item.mediaType.value,
-                                title = item.title,
-                                season = season,
-                                episode = episode,
-                                isAnime = isAnimeMedia,
-                                lane = "all",
-                                disabledIds = disabledIds,
-                                claimedScriptKeys = null,
-                                year = year,
-                                imdbId = recoveryImdb,
-                                originalLanguage = item.originalLanguage,
-                                altTitles = recoveryAlts,
-                                kitsuId = recoveryKitsu,
-                                ignoreQuarantine = true,
-                                onBatch = { batch ->
-                                    if (batch.sources.isNotEmpty() || batch.subtitles.isNotEmpty()) {
-                                        emitBatch(batch.sources, batch.subtitles, forceEmit = true)
+                    val recoveryAlts = sharedAnimeAltTitlesCache[targetAltTitlesKey].orEmpty()
+                    if (directStremioAddons.isNotEmpty()) {
+                        val recEpMap = EpisodeMappingInfo(
+                            imdbId = recoveryImdb.ifBlank { null },
+                            kitsuId = recoveryKitsu.ifBlank { null }
+                        )
+                        launch {
+                            directStremioAddons.take(8).map { addon ->
+                                async {
+                                    try {
+                                        val list = queryStremioAddon(
+                                            addon,
+                                            target,
+                                            recoveryImdb.ifBlank { null },
+                                            recEpMap,
+                                            null,
+                                            kitsuId = recoveryKitsu.ifBlank { null }
+                                        )
+                                        if (list.isNotEmpty()) {
+                                            emitBatch(list, emptyList(), forceEmit = true)
+                                        }
+                                    } catch (c: kotlinx.coroutines.CancellationException) {
+                                        throw c
+                                    } catch (_: Throwable) {
                                     }
                                 }
-                            )
-                        } catch (c: kotlinx.coroutines.CancellationException) {
-                            throw c
-                        } catch (_: Throwable) {
+                            }.awaitAll()
+                        }
+                    }
+                    if (allNuvioUrls.isNotEmpty()) {
+                        launch {
+                            try {
+                                localNuvioEngine.resolveStreams(
+                                    manifestUrls = allNuvioUrls,
+                                    tmdbId = item.id,
+                                    mediaType = item.mediaType.value,
+                                    title = item.title,
+                                    season = season,
+                                    episode = episode,
+                                    isAnime = isAnimeMedia,
+                                    lane = "all",
+                                    disabledIds = disabledIds,
+                                    claimedScriptKeys = null,
+                                    year = year,
+                                    imdbId = recoveryImdb,
+                                    originalLanguage = item.originalLanguage,
+                                    altTitles = recoveryAlts,
+                                    kitsuId = recoveryKitsu,
+                                    ignoreQuarantine = true,
+                                    onBatch = { batch ->
+                                        if (batch.sources.isNotEmpty() || batch.subtitles.isNotEmpty()) {
+                                            emitBatch(batch.sources, batch.subtitles, forceEmit = true)
+                                        }
+                                    }
+                                )
+                            } catch (c: kotlinx.coroutines.CancellationException) {
+                                throw c
+                            } catch (_: Throwable) {
+                            }
                         }
                     }
                 }
@@ -4554,8 +4672,8 @@ class AvoRepository(private val prefs: AppPreferences) {
         val finalSnapshot = mutex.withLock {
             if (accumulatedSources.isEmpty()) null
             else StreamResolutionResult(
-                sources = accumulatedSources.distinctBy { normalizeSourceUrlKey(it.url) },
-                subtitles = accumulatedSubs.distinctBy { it.url },
+                sources = balanceDiverseProviders(accumulatedSources),
+                subtitles = accumulatedSubs.distinctBy { it.url }.take(20),
                 plavioCompleted = true
             )
         }

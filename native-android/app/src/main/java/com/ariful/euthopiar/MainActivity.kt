@@ -946,7 +946,7 @@ private fun AvoPlayNativeApp(
                     !it.url.contains("/api/torrent/stream", true)
             }
             .distinctBy { it.url }
-            .take(120)
+            .take(24)
         fallbackSources.take(2).forEach { backup ->
             val backupUrl = backup.url.trim()
             if (backupUrl.startsWith("http", true) && !backupUrl.startsWith("stremio-lazy://", true)) {
@@ -961,7 +961,7 @@ private fun AvoPlayNativeApp(
         val fallbackHeaderBundles = ArrayList(fallbackSources.map { source ->
             Bundle().apply { source.headers.forEach { (key, value) -> putString(key, value) } }
         })
-        val cappedSubtitles = subtitles.take(24)
+        val cappedSubtitles = subtitles.take(12)
         val subUrls = ArrayList(cappedSubtitles.map { it.url })
         val subLabels = ArrayList(cappedSubtitles.map { it.label })
         val subLangs = ArrayList(cappedSubtitles.map { it.language })
