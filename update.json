@@ -1,12 +1,12 @@
 {
   "appName": "AVOPLAY",
-  "latestVersion": "1.2.451",
-  "latestVersionCode": 451,
+  "latestVersion": "1.2.452",
+  "latestVersionCode": 452,
   "minimumSupportedVersionCode": 1,
-  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.451-451/AVOPLAY.apk",
-  "sha256": "8e31130d725d255148282477bfc21f4d6fd14eda947e8d2e9310fbaa75550c98",
-  "fileSizeBytes": 51293543,
-  "releaseNotes": "• build(android): configure lint options and add graphics-shapes dependency\n• feat(playback): optimize streaming limits and stabilize JS VM pool\n• fix(playback): improve stream failover and JS engine capacity",
+  "downloadUrl": "https://github.com/ariful695/CINIMA-/releases/download/v1.2.452-452/AVOPLAY.apk",
+  "sha256": "111a5684a2e471a5ec5c9fba2e5e4fcb3c9af4bb59be99e7893c16b83769af2e",
+  "fileSizeBytes": 51285659,
+  "releaseNotes": "• fix: Improve Godzilla matching and optimize UI overscroll\n• build(android): configure lint options and add graphics-shapes dependency\n• feat(playback): optimize streaming limits and stabilize JS VM pool",
   "forceUpdate": false,
-  "updatedAt": "2027-01-02T07:05:04.178Z"
+  "updatedAt": "2027-01-02T08:42:50.432Z"
 }
